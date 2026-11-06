@@ -1,0 +1,10 @@
+# Top-level deps. requirements.txt is the full `pip freeze` of what actually
+# installed on the VENTUNO Q (aarch64, Python 3.12) from this file.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu          # CPU wheel; the PyPI aarch64 wheel drags in CUDA 13 (GBs)
+torchvision==0.29.2+cpu
+ultralytics==8.4.203       # YOLO11n + YOLO-World (pulls opencv-python incl. FFmpeg)
+psutil==7.2.2
+onvif-zeep==0.2.12         # optional: RTSP URI lookup helper
+# CLIP text encoder used by YOLO-World set_classes(); Ultralytics' fork, pinned by commit
+clip @ git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40
