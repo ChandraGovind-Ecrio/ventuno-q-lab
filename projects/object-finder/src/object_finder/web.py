@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
 import ssl
 import threading
 import time
@@ -394,6 +395,27 @@ def make_handler(app: FinderApp):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    tls_ctx: Optional[ssl.SSLContext] = None
+
+    def finish_request(self, request, client_address):
+        """With TLS on, one port serves both: a TLS handshake (first byte 0x16) gets HTTPS, anything
+        else (someone typing http://) gets a redirect to https:// instead of a dead connection."""
+        if self.tls_ctx is None:
+            return super().finish_request(request, client_address)
+        request.settimeout(10)
+        first = request.recv(1, socket.MSG_PEEK)
+        if first == b"\x16":
+            request = self.tls_ctx.wrap_socket(request, server_side=True)    # handshake in this thread
+            return self.RequestHandlerClass(request, client_address, self)
+        if first:
+            head = request.recv(4096).decode("latin-1", "replace")
+            host = next((l.split(":", 1)[1].strip() for l in head.split("\r\n")
+                         if l.lower().startswith("host:")), None) or f"{client_address[0]}:{self.server_address[1]}"
+            path = head.split(" ", 2)[1] if head.count(" ") >= 2 else "/"
+            body = f"This page is served over HTTPS: https://{host}{path}\n".encode()
+            request.sendall(b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://" + host.encode() + path.encode()
+                            + b"\r\nContent-Type: text/plain\r\nContent-Length: " + str(len(body)).encode()
+                            + b"\r\nConnection: close\r\n\r\n" + body)
 
     def handle_error(self, request, client_address):      # clients that hang up / speak plain HTTP to a TLS port
         import sys
@@ -409,8 +431,7 @@ def serve(app: FinderApp, host: str, port: int, tls: Optional[tuple] = None):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(str(tls[0]), str(tls[1]))
-        # handshake happens in the handler thread, so a stalled client can't block accept()
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        srv.tls_ctx = ctx        # applied per connection in _Server.finish_request (also redirects plain http)
     try:
         srv.serve_forever()
     finally:

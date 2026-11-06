@@ -114,7 +114,13 @@ Detectors: `yolo11n`, `yolo-world` (ONNX Runtime, default) and `yolo11n-torch`,
 
 It serves **HTTPS** with a certificate made on the board (self-signed, stored in `.cache/tls/`),
 because browsers only allow the microphone on secure pages. Your browser warns once
-(Advanced, then Proceed). The old `http://` URL no longer works unless you pass `--no-https`.
+(Advanced, then Proceed). Typing the old `http://` address redirects to `https://` automatically
+(or pass `--no-https` for plain HTTP, which blocks the microphone).
+
+If the page won't load: start it from `projects/object-finder` with `./run.sh serve`, wait for the line
+`object finder: https://<ip>:8000/` (about 15-20 s: camera connect + speech model load), and open exactly that
+address. Plain `http://` to a TLS-only server used to return an empty reply, which browsers show as
+"connection reset".
 
 Type `find the mug` (also `chair, laptop and keyboard`, `where is the whiteboard`).
 The page shows the annotated live view (best match in green, centre crosshair, line

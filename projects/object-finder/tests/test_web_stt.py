@@ -62,7 +62,7 @@ def serve_app(app, tls_files=None):
     if tls_files:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(*map(str, tls_files))
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        srv.tls_ctx = ctx
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -179,9 +179,18 @@ class TestTls(unittest.TestCase):
             ctx = ssl.create_default_context(cafile=str(cert))                               # trust only our cert
             code, j = post(port, "/api/stt?search=0", PCM, scheme="https", ctx=ctx)
             self.assertEqual((code, j["queries"]), (200, ["whiteboard"]))
-            # plain HTTP to the TLS port must fail cleanly (not hang or crash the server)
-            with self.assertRaises(Exception):
-                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3)
+            # plain HTTP to the TLS port gets a helpful redirect to https:// (not a dead connection)
+            import http.client
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/some/path?x=1", headers={"Host": "board.local:8000"})
+            r = c.getresponse()
+            self.assertEqual(r.status, 301)
+            self.assertEqual(r.getheader("Location"), "https://board.local:8000/some/path?x=1")
+            c.close()
+            # garbage / a client that connects and says nothing must not break the server
+            import socket
+            g = socket.create_connection(("127.0.0.1", port)); g.sendall(b"\x00\x01garbage\r\n\r\n"); g.close()
+            idle = socket.create_connection(("127.0.0.1", port)); idle.close()
             code, j = post(port, "/api/stt?search=0", PCM, scheme="https", ctx=ctx)
             self.assertEqual(code, 200)                                                     # server still alive
 
