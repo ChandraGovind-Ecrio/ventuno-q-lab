@@ -105,7 +105,8 @@ Detectors: `yolo11n`, `yolo-world` (ONNX Runtime, default) and `yolo11n-torch`,
 ## Web app
 
 ```bash
-./run.sh serve                      # then open https://<board-ip>:8000/ on your laptop
+./run.sh                          # start the web app (same as ./run.sh serve), then open https://<board-ip>:8000/
+./run.sh serve                      # the same, spelled out
 ./run.sh serve --host 127.0.0.1     # private: reach it via  ssh -L 8000:localhost:8000 arduino@<board>
                                     #   (then open http://localhost:8000/ , which browsers treat as secure)
 ./run.sh serve --detector yolo11n --queries chair laptop --port 8080
@@ -117,7 +118,7 @@ because browsers only allow the microphone on secure pages. Your browser warns o
 (Advanced, then Proceed). Typing the old `http://` address redirects to `https://` automatically
 (or pass `--no-https` for plain HTTP, which blocks the microphone).
 
-If the page won't load: start it from `projects/object-finder` with `./run.sh serve`, wait for the line
+If the page won't load: start it from `projects/object-finder` with `./run.sh`, wait for the line
 `object finder: https://<ip>:8000/` (about 15-20 s: camera connect + speech model load), and open exactly that
 address. Plain `http://` to a TLS-only server used to return an empty reply, which browsers show as
 "connection reset".
