@@ -1,0 +1,7 @@
+== AFTER SETUP (2026-11-06T04:31:03+00:00) ==
+   Used Avail
+  20497 33257
+  1436	projects/object-finder/.venv
+  428	projects/object-finder/models
+  371	projects/object-finder/.cache
+  9	projects/object-finder/data
