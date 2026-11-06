@@ -1,0 +1,80 @@
+"""PTZService logic with a fake controller (no camera).  python -m unittest discover -s tests"""
+import time
+import unittest
+
+from object_finder.ptz import PTZService
+
+
+class Fake:
+    def __init__(self):
+        self.calls = []
+
+    def move(self, pan, tilt, zoom=0.0):
+        self.calls.append(("move", pan, tilt, zoom))
+
+    def stop(self):
+        self.calls.append(("stop",))
+
+    def home(self):
+        self.calls.append(("home",))
+
+
+def wait(cond, t=2.0):
+    end = time.time() + t
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class TestPTZ(unittest.TestCase):
+    def make(self, **kw):
+        self.f = Fake()
+        s = PTZService(lambda: self.f, **kw)
+        self.addCleanup(s.close)
+        return s
+
+    def test_move_clamp_and_zero_is_stop(self):
+        s = self.make()
+        s.move(5, -9, 0.5)
+        self.assertTrue(wait(lambda: self.f.calls))
+        self.assertEqual(self.f.calls[0], ("move", 1.0, -1.0, 0.5))
+        s.move(0, 0, 0)
+        self.assertTrue(wait(lambda: self.f.calls[-1] == ("stop",)))
+        with self.assertRaises(ValueError):
+            s.move(float("nan"), 0)
+
+    def test_repeats_are_deduplicated(self):
+        s = self.make(hold_s=5, resend_s=5)
+        for _ in range(10):
+            s.move(0.5, 0)
+            time.sleep(0.05)
+        self.assertEqual([c for c in self.f.calls if c[0] == "move"].__len__(), 1)
+
+    def test_deadman_stops_when_commands_cease(self):
+        s = self.make(hold_s=0.3)
+        s.move(0.5, 0)
+        self.assertTrue(wait(lambda: ("stop",) in self.f.calls, 3))
+        self.assertFalse(s.moving)
+
+    def test_keepalive_prevents_deadman(self):
+        s = self.make(hold_s=0.4, resend_s=0.3)
+        end = time.time() + 1.2
+        while time.time() < end:
+            s.move(0.5, 0)
+            time.sleep(0.1)
+        self.assertNotIn(("stop",), self.f.calls)
+
+    def test_unavailable_camera_reports_error(self):
+        def bad():
+            raise OSError("unreachable")
+        s = PTZService(bad)
+        self.addCleanup(s.close)
+        s.move(0.5, 0)
+        self.assertTrue(wait(lambda: s.error))
+        self.assertFalse(s.connected)
+
+
+if __name__ == "__main__":
+    unittest.main()

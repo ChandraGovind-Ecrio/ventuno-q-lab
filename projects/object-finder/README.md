@@ -116,10 +116,25 @@ to the target), the target's offset from frame centre, latency and stream stats.
 - **YOLO11n** is faster but only knows COCO classes; words it can't map (e.g. "whiteboard")
   are shown in orange. "mug" maps to COCO `cup`, "monitor" to `tv`.
 - Detection **pauses** when no page is open (15 s), leaving only the capture thread (~45 % of a core).
-- **No login.** With the default `--host 0.0.0.0` anyone on your network can view the camera.
-  The server only reads from the camera; it never moves it. PTZ is the next stage;
-  the offset shown (`dx`, `dy`) is what a `PTZController` will drive to zero.
-- API: `GET /api/status`, `POST /api/find {"text": ...}`, `POST /api/detector {"name": ...}`, `GET /stream.mjpg`.
+- **No login.** With the default `--host 0.0.0.0` anyone on your network can view **and move**
+  the camera. Use `--host 127.0.0.1` plus an SSH tunnel to keep it private, or `--no-ptz` for view-only.
+- API: `GET /api/status`, `POST /api/find {"text": ...}`, `POST /api/detector {"name": ...}`,
+  `POST /api/ptz {"action": "move"|"stop"|"home", "pan", "tilt", "zoom"}`, `GET /stream.mjpg`.
+
+### Camera control (PTZ)
+
+The "Camera control" card moves the camera over ONVIF: hold a button (or arrow keys; `+`/`-` zoom;
+space = stop) to move, release to stop. **Home** sends the camera to its own home position.
+Presets are never used, so nothing saved on the camera is overwritten.
+
+- Safety: every move carries a 2 s camera-side timeout, the page re-sends while you hold,
+  and the server sends Stop if commands cease for 1.2 s (browser closed, Wi-Fi drop), on blur/tab hide,
+  and on shutdown.
+- **This camera moves a lot per hold** (about 1 s at 50 % speed swings the view across the room, and
+  tilt reaches the ceiling in about 2 s), and speed is nonlinear. The slider defaults to 20 %;
+  use short holds. Directions: right = +pan, up = +tilt, + = zoom in (measured on the camera).
+- Steering by hand is for finding objects; auto-centring on a detected object is not built yet
+  (the offset `dx`/`dy` it needs is already in `/api/status`).
 
 ## Benchmark
 

@@ -275,7 +275,13 @@ def cmd_serve(a):
     import socket
     from .web import FinderApp, serve
     cap = _open_capture()
-    app = FinderApp(cap, a.detector, a.conf, a.imgsz, a.queries).start()
+    ptz = None
+    if not a.no_ptz:
+        from .ptz import from_env
+        ptz = from_env(load_env())
+        if ptz is None:
+            log.warning("PTZ disabled: set CAMERA_HOST/CAMERA_USER/CAMERA_PASSWORD in .env")
+    app = FinderApp(cap, a.detector, a.conf, a.imgsz, a.queries, ptz=ptz).start()
     ip = "localhost"
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
@@ -285,7 +291,7 @@ def cmd_serve(a):
         pass
     print(f"object finder: http://{ip}:{a.port}/   (Ctrl+C to stop)", flush=True)
     if a.host != "127.0.0.1":
-        print("WARNING: no login - anyone on this network can view the camera. "
+        print("WARNING: no login - anyone on this network can view AND MOVE the camera. "
               "Use --host 127.0.0.1 with an SSH tunnel to keep it private.", flush=True)
     try:
         serve(app, a.host, a.port)
@@ -293,6 +299,8 @@ def cmd_serve(a):
         pass
     finally:
         app.stop()
+        if ptz:
+            ptz.close()          # sends Stop if the camera is mid-move
         cap.stop()
 
 
@@ -353,6 +361,7 @@ def main(argv=None):
     s.add_argument("--queries", nargs="+", default=["mug", "chair", "laptop"])
     s.add_argument("--conf", type=float, default=0.25)
     s.add_argument("--imgsz", type=int, default=640)
+    s.add_argument("--no-ptz", action="store_true", help="view only; never send PTZ commands")
     s.set_defaults(fn=cmd_serve)
 
     a = p.parse_args(argv)

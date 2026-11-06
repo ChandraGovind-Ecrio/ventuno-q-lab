@@ -29,6 +29,13 @@
   dt { color:var(--mute); } dd { margin:0; font-variant-numeric:tabular-nums; }
   .mute { color:var(--mute); font-size:13px; }
   #err { color:var(--warn); }
+  .pad { display:grid; grid-template-columns:repeat(3, 56px); grid-auto-rows:56px; gap:6px; justify-content:center; margin:10px 0; touch-action:none; user-select:none; }
+  .pad button { padding:0; font-size:22px; background:var(--card); color:var(--fg); }
+  .pad button.on, .zoomrow button.on { background:var(--acc); color:#fff; }
+  .zoomrow { display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; touch-action:none; user-select:none; }
+  .zoomrow button { background:var(--card); color:var(--fg); min-width:56px; }
+  .speed { display:flex; gap:8px; align-items:center; justify-content:center; margin-top:10px; }
+  .speed input { flex:1 1 140px; max-width:220px; }
 </style>
 </head>
 <body>
@@ -56,7 +63,23 @@
     <div class="card"><b>Target</b>
       <dl><dt>Object</dt><dd id="t-label">—</dd><dt>Confidence</dt><dd id="t-score">—</dd>
       <dt>Horizontal</dt><dd id="t-dx">—</dd><dt>Vertical</dt><dd id="t-dy">—</dd></dl>
-      <div class="mute">Offset from frame centre: −100% left/top … +100% right/bottom. A later PTZ stage will drive this to 0. Camera pan/tilt is not connected yet.</div>
+      <div class="mute">Offset from frame centre: −100% left/top … +100% right/bottom. Auto-centring on the target is a later step; for now you steer with the controls.</div>
+    </div>
+    <div class="card" id="ptzcard"><b>Camera control</b>
+      <div class="pad" id="pad">
+        <span></span><button data-p="0" data-t="1" title="Tilt up (↑)">▲</button><span></span>
+        <button data-p="-1" data-t="0" title="Pan left (←)">◀</button>
+        <button id="stopbtn" title="Stop (space)">■</button>
+        <button data-p="1" data-t="0" title="Pan right (→)">▶</button>
+        <span></span><button data-p="0" data-t="-1" title="Tilt down (↓)">▼</button><span></span>
+      </div>
+      <div class="zoomrow">
+        <button data-z="-1" title="Zoom out (−)">Zoom −</button>
+        <button id="homebtn" title="Go to camera's home position">Home</button>
+        <button data-z="1" title="Zoom in (+)">Zoom +</button>
+      </div>
+      <div class="speed"><span class="mute">Speed</span><input id="spd" type="range" min="0.05" max="1" step="0.05" value="0.2"><span id="spdv" class="mute">20%</span></div>
+      <div class="mute" id="ptzs">Hold a button or arrow key to move; release to stop. Keys: ←↑↓→, + / −, space.</div>
     </div>
     <div class="card"><b>Performance</b>
       <dl><dt>Inference</dt><dd id="p-ms">—</dd><dt>Detections/s</dt><dd id="p-fps">—</dd>
@@ -79,6 +102,47 @@ $("f").onsubmit = async e => {
   catch (x) { $("err").textContent = x.message; }
 };
 $("det").onchange = () => post("/api/detector", {name:$("det").value}).catch(x => $("err").textContent = x.message);
+// ---- PTZ: hold to move, keep-alive while held, always stop on release/blur
+let held = null, keep = null, speed = 0.2;
+const spd = $("spd");
+spd.oninput = () => { speed = +spd.value; $("spdv").textContent = Math.round(speed * 100) + "%"; if (held) sendMove(); };
+function sendMove() {
+  if (!held) return;
+  post("/api/ptz", {action:"move", pan:held.p * speed, tilt:held.t * speed, zoom:held.z * speed})
+    .catch(x => $("err").textContent = x.message);
+}
+function startMove(m, el) {
+  stopMove(false); held = m; el && el.classList.add("on");
+  held.el = el; sendMove(); keep = setInterval(sendMove, 400);
+}
+function stopMove(send = true) {
+  clearInterval(keep); keep = null;
+  if (held && held.el) held.el.classList.remove("on");
+  const was = held; held = null;
+  if (was && send) post("/api/ptz", {action:"stop"}).catch(x => $("err").textContent = x.message);
+}
+document.querySelectorAll("#pad button[data-p], .zoomrow button[data-z]").forEach(b => {
+  const m = () => ({p:+(b.dataset.p || 0), t:+(b.dataset.t || 0), z:+(b.dataset.z || 0)});
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); startMove(m(), b); });
+  b.addEventListener("pointerup", () => stopMove());
+  b.addEventListener("pointercancel", () => stopMove());
+});
+$("stopbtn").onclick = () => { stopMove(false); post("/api/ptz", {action:"stop"}).catch(x => $("err").textContent = x.message); };
+$("homebtn").onclick = () => post("/api/ptz", {action:"home"}).catch(x => $("err").textContent = x.message);
+const KEYS = {ArrowLeft:{p:-1,t:0,z:0}, ArrowRight:{p:1,t:0,z:0}, ArrowUp:{p:0,t:1,z:0}, ArrowDown:{p:0,t:-1,z:0},
+              "+":{p:0,t:0,z:1}, "=":{p:0,t:0,z:1}, "-":{p:0,t:0,z:-1}};
+let heldKey = null;
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+  if (e.key === " ") { e.preventDefault(); $("stopbtn").click(); return; }
+  const m = KEYS[e.key]; if (!m) return;
+  e.preventDefault(); if (e.repeat || heldKey === e.key) return;
+  heldKey = e.key; startMove({...m}, null);
+});
+addEventListener("keyup", e => { if (e.key === heldKey) { heldKey = null; stopMove(); } });
+addEventListener("blur", () => { heldKey = null; stopMove(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { heldKey = null; stopMove(); } });
+
 let first = true;
 async function tick() {
   try {
@@ -101,6 +165,10 @@ async function tick() {
     $("p-cap").textContent = c.connected ? `${c.width}×${c.height} @ ${c.capture_fps} fps` : "disconnected";
     $("p-age").textContent = isFinite(c.frame_age_ms) ? c.frame_age_ms + " ms" : "—";
     $("all").textContent = s.detections.length ? s.detections.map(d => `${d.label} ${d.score.toFixed(2)}`).join(" · ") : "none";
+    const pz = s.ptz;
+    document.querySelectorAll("#ptzcard button").forEach(b => b.disabled = !pz);
+    $("ptzs").textContent = !pz ? "PTZ is not enabled on this server (started with --no-ptz or no camera login)."
+      : pz.error ? pz.error : pz.connected ? (pz.moving ? "Moving…" : "Ready. Hold a button or arrow key to move; release to stop. Keys: ←↑↓→, + / −, space.") : "Connecting to camera PTZ…";
     if (s.error) $("err").textContent = s.error;
   } catch (e) { $("b1").textContent = "server unreachable"; }
   setTimeout(tick, 500);

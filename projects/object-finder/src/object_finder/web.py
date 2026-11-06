@@ -7,6 +7,8 @@ Standard library only (ThreadingHTTPServer, MJPEG), so it adds no dependencies.
     GET  /api/status       JSON: queries, detections, target offset, fps, latency
     POST /api/find         {"text": "find the mug and chair"}  -> sets queries
     POST /api/detector     {"name": "yolo-world" | "yolo11n"}
+    POST /api/ptz          {"action": "move", "pan": -1..1, "tilt": -1..1, "zoom": -1..1}
+                           | {"action": "stop"} | {"action": "home"}
 
 A single worker thread owns the capture + detector (ONNX sessions are not
 shared across threads); HTTP handlers only set "pending" requests and read
@@ -99,8 +101,9 @@ def pick_target(dets: Detections, w: int, h: int) -> Optional[Target]:
 
 class FinderApp:
     def __init__(self, capture, detector_name: str = "yolo-world", conf: float = 0.25,
-                 imgsz: int = 640, initial_queries=("mug", "chair", "laptop")):
+                 imgsz: int = 640, initial_queries=("mug", "chair", "laptop"), ptz=None):
         self.cap = capture
+        self.ptz = ptz                       # PTZService or None
         self.conf, self.imgsz = conf, imgsz
         self.hub = FrameHub()
         self._lock = threading.Lock()
@@ -135,6 +138,7 @@ class FinderApp:
         with self._lock:
             s = dict(self.state)
         s["capture"] = self.cap.stats()
+        s["ptz"] = self.ptz.state() if self.ptz else None
         s["pending_queries"] = list(self._want_queries)
         return s
 
@@ -289,11 +293,25 @@ def make_handler(app: FinderApp):
                 data = json.loads(self.rfile.read(n) or b"{}")
                 if self.path == "/api/find":
                     return self._json({"queries": app.find(str(data.get("text", "")))})
+                if self.path == "/api/ptz":
+                    if app.ptz is None:
+                        return self._json({"error": "PTZ is disabled or not configured"}, 503)
+                    act = data.get("action")
+                    if act == "move":
+                        app.ptz.move(float(data.get("pan", 0)), float(data.get("tilt", 0)),
+                                     float(data.get("zoom", 0)))
+                    elif act == "stop":
+                        app.ptz.stop()
+                    elif act == "home":
+                        app.ptz.home()
+                    else:
+                        return self._json({"error": "action must be move, stop or home"}, 400)
+                    return self._json({"ok": True})
                 if self.path == "/api/detector":
                     app.set_detector(str(data.get("name", "")))
                     return self._json({"ok": True})
                 self._json({"error": "not found"}, 404)
-            except (ValueError, json.JSONDecodeError) as e:
+            except (ValueError, TypeError, json.JSONDecodeError) as e:
                 self._json({"error": str(e)}, 400)
 
     return Handler
