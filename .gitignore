@@ -1,0 +1,10 @@
+# Heavy, per-project, deletable artifacts (see teardown.sh)
+.venv/
+models/
+.cache/
+# Captured camera imagery stays local
+data/
+# Secrets
+.env
+__pycache__/
+*.pyc
