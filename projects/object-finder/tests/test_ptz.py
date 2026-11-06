@@ -66,6 +66,34 @@ class TestPTZ(unittest.TestCase):
             time.sleep(0.1)
         self.assertNotIn(("stop",), self.f.calls)
 
+    def test_stop_is_repeated_and_cancelled_by_a_new_move(self):
+        s = self.make(hold_s=5)
+        s.move(0.5, 0)
+        wait(lambda: self.f.calls)
+        s.stop()
+        self.assertTrue(wait(lambda: self.f.calls.count(("stop",)) >= 3, 3.0), self.f.calls)   # stop + 2 repeats
+        n = self.f.calls.count(("stop",))
+        s.move(0.5, 0)
+        time.sleep(1.5)
+        self.assertEqual(self.f.calls.count(("stop",)), n, "repeats must not undo a new move")
+
+    def test_failed_stop_is_retried(self):
+        class Flaky(Fake):
+            fails = 1
+
+            def stop(self):
+                if self.fails:
+                    self.fails -= 1
+                    raise OSError("wifi hiccup")
+                super().stop()
+        self.f = Flaky()
+        s = PTZService(lambda: self.f, hold_s=5)
+        self.addCleanup(s.close)
+        s.move(0.5, 0)
+        wait(lambda: self.f.calls)
+        s.stop()
+        self.assertTrue(wait(lambda: ("stop",) in self.f.calls, 5.0), "stop was never retried")
+
     def test_unavailable_camera_reports_error(self):
         def bad():
             raise OSError("unreachable")

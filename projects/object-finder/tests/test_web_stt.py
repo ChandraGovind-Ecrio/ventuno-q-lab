@@ -136,7 +136,10 @@ class TestSttEndpoint(unittest.TestCase):
     def test_bad_requests(self):
         port = self.make(StubStt())
         self.assertEqual(post(port, "/api/stt", b"")[0], 413)                           # no body
-        self.assertEqual(post(port, "/api/stt", b"x" * 1_000_001)[0], 413)             # too big
+        try:                                                                            # too big: rejected with 413, or the
+            self.assertEqual(post(port, "/api/stt", b"x" * 1_000_001)[0], 413)          # server hangs up mid-upload (also a
+        except (BrokenPipeError, ConnectionError, urllib.error.URLError):               # rejection; which one is a timing race)
+            pass
         self.assertEqual(post(port, "/api/stt", PCM, {"X-Sample-Rate": "99"})[0], 400)  # bad rate
         self.assertEqual(post(port, "/api/stt", PCM, {"X-Sample-Rate": "abc"})[0], 400)
 

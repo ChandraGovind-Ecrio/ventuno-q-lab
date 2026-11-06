@@ -10,10 +10,14 @@ class Sim:
     a 1.2 s dead-man like PTZService, and a fake detector that sees `obj` within +-half."""
     RANGE, FAST, SLOW = 2.75, 0.17, 0.04
 
-    def __init__(self, pos=0.3, obj=None, half=0.35, ghost_only_moving=False, blind_moving=False):
+    def __init__(self, pos=0.3, obj=None, half=0.35, ghost_only_moving=False, blind_moving=False,
+                 score=0.8, flicker=1, stop_fails=0, deadman=True):
         self.t, self.pos, self.vel, self.obj, self.half = 0.0, pos, 0.0, obj, half
         self.ghost = ghost_only_moving
         self.blind = blind_moving            # detector sees nothing while the camera moves (blur)
+        self.score, self.flicker = score, flicker      # flicker=2: object visible only on every 2nd detection
+        self.stop_fails = stop_fails         # the first N Stop commands are lost (Wi-Fi) and do nothing
+        self.deadman = deadman               # camera stops itself ~1.2 s after the last move (honours Timeout)
         self.stop_positions = []
         self.last_move, self.deadman_trips, self.stops = -1e9, 0, 0
         self.log = []
@@ -31,6 +35,10 @@ class Sim:
         self.log.append("move")
 
     def stop(self):
+        if self.stop_fails > 0:
+            self.stop_fails -= 1
+            self.log.append("stop(lost)")
+            return
         if self.vel:
             self.stop_positions.append(round(self.pos, 2))
         self.vel = 0.0
@@ -42,7 +50,7 @@ class Sim:
         return self.t
 
     def sleep(self, dt):
-        if self.vel and self.t - self.last_move > 1.2:     # dead-man would have stopped it
+        if self.deadman and self.vel and self.t - self.last_move > 1.2:     # dead-man would have stopped it
             self.vel = 0.0
             self.deadman_trips += 1
         new = min(max(self.pos + self.vel * dt, 0.0), self.RANGE)
@@ -59,7 +67,9 @@ class Sim:
                 seen = False
             if self.ghost:
                 seen = self.vel != 0.0                      # only "sees" something while moving
-            self.dets = [{"label": "mug", "score": 0.8, "box": [0, 0, 1, 1]}] if seen else []
+            if self.flicker > 1 and self.seq % self.flicker:
+                seen = False
+            self.dets = [{"label": "mug", "score": self.score, "box": [0, 0, 1, 1]}] if seen else []
         if self.on_sleep:
             self.on_sleep(self)
 
@@ -122,6 +132,90 @@ class TestSearch(unittest.TestCase):
         sim = Sim(pos=0.0, obj=None)
         run(sim, rotations=1)
         self.assertLess(sim.t, 2 * (Sim.RANGE / Sim.FAST + 3.0) * 1.6 + 5, sim.t)
+
+    def test_lost_stop_is_resent_before_found_is_announced(self):
+        """A Stop lost on Wi-Fi leaves the camera turning. 'Found' must wait until the picture is
+        still, re-sending Stop - the reported 'said found but kept looking' failure."""
+        sim = Sim(pos=0.5, obj=1.2, half=0.6, stop_fails=1, deadman=False)   # a camera that ignores the move timeout
+        seen_found_moving = []
+        c = sim.controller()
+
+        def hook(sm):
+            if c.status()["state"] == "found" and sm.vel != 0.0:
+                seen_found_moving.append(sm.t)
+        sim.on_sleep = hook
+        c._queries = ["mug"]
+        c._set(state="checking", legs=3, queries=["mug"])
+        c._run(2)
+        self.assertEqual(c.status()["state"], "found", c.status())
+        self.assertEqual(sim.vel, 0.0)
+        self.assertEqual(seen_found_moving, [], "announced 'found' while the camera was still moving")
+        self.assertIn("stop(lost)", sim.log)
+        self.assertGreaterEqual(sim.log.count("stop"), 1)
+
+    def test_borderline_sighting_that_persists_is_found_at_a_stop(self):
+        """A steady 0.27 (below the 0.30 bar but a clear box on screen) is accepted after a longer look."""
+        sim = Sim(pos=0.3, obj=1.6, blind_moving=True, score=0.27)
+        c, s = run(sim, rotations=2)
+        self.assertEqual(s["state"], "found", s)
+        self.assertEqual(sim.vel, 0.0)
+        self.assertAlmostEqual(s["found"]["score"], 0.27, places=2)
+
+    def test_flickering_borderline_sighting_is_not_accepted_but_is_reported(self):
+        sim = Sim(pos=0.3, obj=1.6, blind_moving=True, score=0.27, flicker=2)
+        c, s = run(sim, rotations=1)
+        self.assertEqual(s["state"], "not_found", s)
+        self.assertEqual(s["best_seen"]["score"], 0.27)
+        self.assertIn("Closest sighting: mug 0.27", s["message"])
+
+    def test_a_clear_sighting_needs_no_extra_look(self):
+        a, b = Sim(pos=0.3, obj=1.6, blind_moving=True, score=0.8), Sim(pos=0.3, obj=1.6, blind_moving=True, score=0.27)
+        run(a, rotations=2)
+        run(b, rotations=2)
+        self.assertLess(a.t, b.t)                                   # borderline costs a longer look
+
+    def test_two_simultaneous_starts_run_one_search(self):
+        """Two overlapping start() calls must leave exactly ONE search thread driving the camera.
+        cancel() is slowed down so the two starts reliably interleave (without the start lock both
+        pass the 'cancel old' step, then each spawns a thread)."""
+        import threading
+        import time as _t
+
+        class Ptz:
+            def __init__(self):
+                self.movers = set()
+
+            def move(self, *a):
+                self.movers.add(threading.current_thread().ident)
+
+            def stop(self):
+                pass
+        ptz = Ptz()
+        import itertools
+        seq = itertools.count(1)                                     # every poll = a fresh, empty detection
+        c = SearchController(ptz, lambda: {"det_seq": next(seq), "det_queries": ["mug"], "det_t": 1e12,
+                                           "detections": []},
+                             lambda: (-0.01, 0.9))
+        real_cancel = c.cancel
+
+        def slow_cancel(reason="cancelled"):
+            r = real_cancel(reason)
+            _t.sleep(0.25)
+            return r
+        c.cancel = slow_cancel
+        go = threading.Event()
+        ts = [threading.Thread(target=lambda: (go.wait(), c.start(["mug"], 1))) for _ in range(2)]
+        [t.start() for t in ts]
+        go.set()
+        [t.join() for t in ts]
+        _t.sleep(0.5)
+        ptz.movers.clear()
+        _t.sleep(1.2)                                                # sample who is driving the camera now
+        drivers = len(ptz.movers)
+        c.cancel = real_cancel
+        c.cancel("test over")
+        c.wait(5)
+        self.assertEqual(drivers, 1, f"{drivers} search threads were driving the camera at once")
 
     def test_already_in_view(self):
         sim = Sim(pos=1.0, obj=1.1)

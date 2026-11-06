@@ -78,6 +78,7 @@ class PTZService:
         self._sent_t = 0.0
         self._last_cmd_t = 0.0
         self._next_connect = 0.0
+        self._repeat_stops: list[float] = []     # times at which to send Stop again (lost-packet insurance)
         self.moving = False
         self.error = ""
         self.connected = False
@@ -172,13 +173,28 @@ class PTZService:
                 elif cmd[0] == "stop":
                     self._send(self._ctl.stop, "stop")
                     self.moving, self._sent = False, None
+                    self._schedule_stop_repeats(now)
                 elif cmd[0] == "home":
                     self._send(self._ctl.home, "home")
                     self.moving, self._sent = False, None
+                if cmd[0] != "stop":
+                    self._repeat_stops = []                     # a new move/home supersedes old stops
             elif self.moving and now - self._last_cmd_t > self.hold_s and self._ctl is not None:
                 log.info("PTZ dead-man: no command for %.1fs -> stop", self.hold_s)
                 self._send(self._ctl.stop, "stop (dead-man)")
                 self.moving, self._sent = False, None
+                self._schedule_stop_repeats(now)
+            elif self._repeat_stops and now >= self._repeat_stops[0]:
+                self._repeat_stops.pop(0)
+                if self._connect():                             # reconnects if the last command failed
+                    self._send(self._ctl.stop, "stop")
+                    if self._ctl is None:                       # still failing: keep trying a few times
+                        self._repeat_stops = [now + 0.5, now + 1.5, now + 3.0]
+
+    def _schedule_stop_repeats(self, now: float):
+        """A Stop can be lost (Wi-Fi) and a cheap camera may ignore the move timeout, so send it
+        twice more shortly after, and retry if the first one failed outright."""
+        self._repeat_stops = [now + 0.5, now + 1.2] if self._ctl is not None else [now + 0.5, now + 1.5, now + 3.0, now + 5.0]
 
 
 def from_env(env: dict[str, str]) -> Optional[PTZService]:

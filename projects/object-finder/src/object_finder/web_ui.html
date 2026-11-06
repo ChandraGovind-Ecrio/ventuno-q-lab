@@ -39,6 +39,7 @@
   .opts { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:10px; font-size:14px; }
   .opts select { padding:4px 8px; }
   #stopsearch { background:var(--warn); padding:6px 14px; }
+  #slog { margin-top:6px; } #slogtxt { margin:6px 0 0; padding:8px; background:var(--bg); border:1px solid var(--line); border-radius:8px; font:12px/1.5 ui-monospace,monospace; max-height:180px; overflow:auto; white-space:pre-wrap; }
   #sbar { margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--line); font-size:14px; }
   #sbar.ok { border-color:var(--ok); color:var(--ok); } #sbar.warn { border-color:var(--warn); color:var(--warn); }
   #err { color:var(--warn); }
@@ -73,6 +74,7 @@
     <div id="meter" hidden><i></i></div>
     <div id="voice" class="mute" hidden></div>
     <div id="sbar" hidden></div>
+    <details id="slog" hidden><summary class="mute">What the search did (log)</summary><pre id="slogtxt"></pre></details>
     <div class="mute" id="note"></div>
   </div>
 
@@ -170,7 +172,7 @@ addEventListener("blur", () => { heldKey = null; stopMove(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { heldKey = null; stopMove(); } });
 
 // ---- Voice: record in the browser, transcribe on the board, run the same search as typing
-let rec = null, sttInfo = {enabled:false};
+let rec = null, sttInfo = {enabled:false}, micStarting = false;
 function setVoice(msg, cls = "") { const v = $("voice"); v.hidden = !msg; v.textContent = msg; v.className = "mute " + cls; }
 function micReset() { $("mic").classList.remove("rec"); $("meter").hidden = true; $("meter").firstElementChild.style.width = "0"; }
 function whyNoMic() {
@@ -178,6 +180,7 @@ function whyNoMic() {
   return "This browser can't record audio here (needs AudioWorklet).";
 }
 $("mic").onclick = async () => {
+  if (micStarting) return;                                         // ignore clicks while the mic is opening
   if (rec && rec.active) { rec.stop(); return; }                 // second click = stop now
   if (!MicRecorder.supported()) { setVoice(whyNoMic(), "warn"); return; }
   if (!sttInfo.ready) { setVoice(sttInfo.error || "Speech model is still loading, try again in a few seconds.", "warn"); return; }
@@ -202,7 +205,8 @@ $("mic").onclick = async () => {
       } catch (x) { setVoice("Could not reach the server: " + x.message, "warn"); }
     },
   });
-  await rec.start();
+  micStarting = true;
+  try { await rec.start(); } finally { micStarting = false; }
 };
 
 let first = true;
@@ -230,9 +234,13 @@ async function tick() {
     const sr = s.search, act = sr && ["checking", "scanning", "verifying"].includes(sr.state);
     $("opts").hidden = !sr; $("stopsearch").hidden = !act;
     const bar = $("sbar");
+    const lg = sr && sr.log && sr.log.length ? sr.log : null;
+    $("slog").hidden = !lg;
+    if (lg) { const t = $("slogtxt"), atEnd = t.scrollTop + t.clientHeight >= t.scrollHeight - 8; t.textContent = lg.join("\n"); if (atEnd) t.scrollTop = t.scrollHeight; }
     bar.hidden = !sr || sr.state === "idle";
     if (sr) {
-      bar.textContent = act ? `${sr.message}  (${sr.elapsed}s)` : sr.message;
+      bar.textContent = (act ? `${sr.message}  (${sr.elapsed}s)` : sr.message) +
+        (act && sr.best_seen ? ` \u00b7 best sighting so far: ${sr.best_seen.label} ${sr.best_seen.score}` : "");
       bar.className = sr.state === "found" ? "ok" : (["not_found", "error", "cancelled"].includes(sr.state) ? "warn" : "");
       if (act) b1.textContent = sr.state === "verifying" ? "checking match…" : "searching…";
     }
