@@ -1,0 +1,4 @@
+== AFTER TEARDOWN (2026-11-06T04:32:22+00:00) ==
+   Used Avail
+  18175 35579
+  remaining project-local: data/ 9 MB (camera snapshots, kept by design)
