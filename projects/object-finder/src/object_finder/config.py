@@ -17,9 +17,7 @@ def load_env(path: Path = ENV_FILE) -> dict[str, str]:
                 continue
             k, v = line.split("=", 1)
             values[k.strip()] = v.strip().strip('"').strip("'")
-    for k in list(values):
-        if k in os.environ:
-            values[k] = os.environ[k]
+    values.update({k: v for k, v in os.environ.items() if k.startswith("CAMERA_")})
     return values
 
 
