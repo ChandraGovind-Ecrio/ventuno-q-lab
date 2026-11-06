@@ -181,21 +181,28 @@ Presets are never used, so nothing saved on the camera is overwritten.
 ### Look-around search
 
 Tick **Look around with the camera** (on by default), choose 1 or 2 rotations, and press Find. If the
-object is already in view it is reported at once. Otherwise the camera pans (pan 0.20, about 17 s end to
-end) until the object is found, or until the sweeps are used up ("Not found").
+object is already in view it is reported at once. Otherwise the camera **steps and looks**: it pans for
+about 3 s (roughly half a screen width), stops, checks the still picture for about half a second, and
+repeats, until the object is found or the sweeps are used up ("Not found"). Detection is much better on a
+still picture than on a moving one, so this doesn't sweep past the object.
 
 - **What a rotation is on this camera.** The pan has hard end-stops and about 355 degrees of range, and the
   camera reports no position. The search therefore detects an end-stop from the video (the scene stops
   moving while a pan is commanded) and reverses there. Plan: one leg right to the first end, then 1 or 2
-  full end-to-end passes (about 31 s or 49 s in total). Only the pan axis is swept, at the current tilt;
-  something above or below that band is not seen.
-- **Finding.** 2 consecutive detections at 0.35 confidence or more while moving, then the camera stops, waits
-  for the picture to settle and the object must still be detected (0.30 or more) while stationary.
-  Motion-blur false alarms are ruled out and scanning resumes (ignoring hits for 2 s to move past a look-alike).
-  On success the camera stays where it stopped, with the object somewhere in view (not centred).
+  full end-to-end passes. A pass takes roughly 23 s (17 s of panning plus about six 0.5 s pauses and one
+  extra step to notice the end; an estimate, only the found case was timed on the camera), so a "not found"
+  run is about 45 s (1 rotation) or 70 s (2); finding it is faster. Only the pan axis is swept, at the
+  current tilt; something above or below that band is not seen.
+- **Finding.** At every stop, 2 fresh detections are examined (0.30 confidence or more). A strong
+  detection while still moving (2 in a row at 0.35 or more) also stops the camera early, and must then be
+  confirmed while stationary; blur false alarms are ruled out and scanning resumes (ignoring hits for 2 s to
+  move past a look-alike). On success the camera stays where it stopped, with the object somewhere in
+  view (not centred).
 - **It cancels itself** on any manual PTZ action or the Stop search button, when no page has been open for
   10 s, or when the video stalls. It sends Stop each time, and the dead-man stop covers a crashed server.
 - Measured on the real camera: laptop out of view, found in 6.9 s (0.9 while moving, 0.91 when stopped).
+  With detection-while-moving switched off (so it can only find things at the stops): 3.2-3.3 s bursts,
+  0.5-0.6 s pauses, laptop found at the 4th stop (0.63), 15.7 s.
   Pan 0.20 moves at about 0.17 frame-widths/s; speeds below 0.16 fall into a very slow tier, and 0.3 is
   too fast for reliable detection.
 - API: `POST /api/find {"text": "...", "search": true, "rotations": 1|2}`, `POST /api/search/cancel`;

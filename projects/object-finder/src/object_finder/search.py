@@ -1,12 +1,14 @@
 """Look-around search: pan the camera until the wanted object is seen.
 
 How it works (measured on this camera, see README):
-* The camera reports no position and has hard pan end-stops, so the search
-  detects an end-stop visually (the scene stops moving while we command a pan)
-  and reverses there.
-* Plan: one leg to the first end (right first), then `rotations` full
-  end-to-end passes. A full pass is about one rotation of this camera
-  (~17 s at pan 0.20). Total: 1 + `rotations` legs, so every angle is seen.
+* Step-and-look: the camera pans for a short burst (~0.5 frame-widths, 3 s), STOPS, looks
+  at the still picture for ~1 s, then pans again. Detection is far more reliable on a
+  still picture than on a moving one (blur), so objects aren't swept past. Steps are
+  shorter than the field of view, so every angle is seen from some stop.
+* The camera reports no position and has hard pan end-stops, so the search detects an
+  end-stop visually (a whole burst barely moved the scene) and reverses there.
+* Plan: one leg to the first end (right first), then `rotations` full end-to-end passes
+  (about 25 s each with the pauses). Total: 1 + `rotations` legs, so every angle is seen.
 * A hit needs 2 consecutive detections >= SCAN_CONF while moving, then the
   camera stops, settles, and the object must still be detected while
   stationary (>= VERIFY_CONF). Otherwise it was blur/noise and scanning resumes.
@@ -35,11 +37,11 @@ VERIFY_CONF = 0.30         # score needed once stopped
 CONSEC_HITS = 2
 RESEND_S = 0.4
 TICK_S = 0.1
-RAMP_S = 2.5               # ignore "still" while the camera spins up
-STILL_S = 1.5              # no motion for this long while commanded = end-stop
-STILL_DX = 0.0015          # frame-widths per tick
-STILL_RESP = 0.15          # phase-correlation response must be this good to trust "no motion"
-LEG_CAP_S = 30.0           # a leg longer than this is treated as having reached the end
+STEP_S = 3.0               # pan this long (~0.5 frame-widths at pan 0.20), then stop and look
+STEP_MIN_TRAVEL = 0.08     # net scene movement (frame-widths) a burst must show, else: end-stop
+LOOK_SETTLE_S = 0.4        # after stopping, use only frames taken this long after (picture settled)
+LOOK_N = 2                 # fresh detections examined at each stop (~1 s pause in total)
+LEG_CAP_S = 30.0           # moving time (pauses excluded) after which a leg counts as finished
 VERIFY_SETTLE_S = 1.1      # frames used for verification must be taken this long after stopping
 COOLDOWN_S = 2.0           # after a false alarm, ignore hits this long so we move past the look-alike
 ACTIVE = ("checking", "scanning", "verifying")
@@ -196,7 +198,7 @@ class SearchController:
         self._tset(state="scanning", leg=leg, direction=side,
                   message=f"Searching… sweep {leg}/{legs}, panning {side}")
         t0 = self._clock()
-        last_send, moving_since, still, consec = -1e9, None, 0.0, 0
+        last_send, burst_start, burst_net, consec = -1e9, None, 0.0, 0
         ignore_until = 0.0
         last_seq = self._get_det()["det_seq"]
         while True:
@@ -213,18 +215,35 @@ class SearchController:
                 if not self._send_move(d * self.speed):
                     return "cancel", None
                 last_send = now
-                moving_since = moving_since if moving_since is not None else now
+                burst_start = burst_start if burst_start is not None else now
             self._sleep(TICK_S)
             now = self._clock()
 
             m = self._motion()
-            if m is not None and moving_since is not None and now - moving_since > RAMP_S:
-                dx, resp = m
-                still = still + TICK_S if (abs(dx) < STILL_DX and resp >= STILL_RESP) else 0.0
-            if still >= STILL_S or now - t0 > LEG_CAP_S:
+            if m is not None and burst_start is not None:
+                burst_net += m[0]            # signed: video noise averages out, real motion adds up
+            if now - t0 > LEG_CAP_S:
                 self._stop()
                 self._sleep(0.6)
                 return "end", None
+
+            if burst_start is not None and now - burst_start >= STEP_S:
+                # end of a burst: stop, then look at the still picture
+                self._stop()
+                if abs(burst_net) < STEP_MIN_TRAVEL:     # a whole burst and the scene barely moved
+                    self._sleep(0.6)
+                    return "end", None
+                t_look = self._clock()
+                hit, ok = self._observe(LOOK_N, VERIFY_CONF, after_t=self._clock() + LOOK_SETTLE_S,
+                                        timeout=8)
+                if not ok:
+                    return "abort", None
+                if hit:
+                    return "found", hit
+                t0 += self._clock() - t_look            # pauses are not leg (moving) time
+                last_send, burst_start, burst_net, consec = -1e9, None, 0.0, 0
+                last_seq = self._get_det()["det_seq"]
+                continue
 
             det = self._get_det()
             if det["det_seq"] != last_seq:
@@ -246,7 +265,7 @@ class SearchController:
                     self._status["false_alarms"] += 1
                 self._tset(state="scanning",
                            message=f"Searching… sweep {leg}/{legs}, panning {side}")
-                last_send, moving_since, still, consec = -1e9, None, 0.0, 0
+                last_send, burst_start, burst_net, consec = -1e9, None, 0.0, 0
                 t0 += self._clock() - t_verify          # time spent verifying is not leg time
                 ignore_until = self._clock() + COOLDOWN_S
                 last_seq = self._get_det()["det_seq"]

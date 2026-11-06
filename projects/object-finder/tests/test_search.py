@@ -10,9 +10,11 @@ class Sim:
     a 1.2 s dead-man like PTZService, and a fake detector that sees `obj` within +-half."""
     RANGE, FAST, SLOW = 2.75, 0.17, 0.04
 
-    def __init__(self, pos=0.3, obj=None, half=0.35, ghost_only_moving=False):
+    def __init__(self, pos=0.3, obj=None, half=0.35, ghost_only_moving=False, blind_moving=False):
         self.t, self.pos, self.vel, self.obj, self.half = 0.0, pos, 0.0, obj, half
         self.ghost = ghost_only_moving
+        self.blind = blind_moving            # detector sees nothing while the camera moves (blur)
+        self.stop_positions = []
         self.last_move, self.deadman_trips, self.stops = -1e9, 0, 0
         self.log = []
         self.visited = {pos}
@@ -29,6 +31,8 @@ class Sim:
         self.log.append("move")
 
     def stop(self):
+        if self.vel:
+            self.stop_positions.append(round(self.pos, 2))
         self.vel = 0.0
         self.stops += 1
         self.log.append("stop")
@@ -51,6 +55,8 @@ class Sim:
             self.seq += 1
             self.det_t = self.t
             seen = self.obj is not None and abs(self.pos - self.obj) < self.half
+            if self.blind and self.vel != 0.0:
+                seen = False
             if self.ghost:
                 seen = self.vel != 0.0                      # only "sees" something while moving
             self.dets = [{"label": "mug", "score": 0.8, "box": [0, 0, 1, 1]}] if seen else []
@@ -88,6 +94,34 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(sim.vel, 0.0)
         self.assertLess(abs(sim.pos - 1.8), sim.half + 0.15)
         self.assertEqual(sim.deadman_trips, 0)
+
+    def test_finds_object_that_is_invisible_while_moving(self):
+        """The real-camera problem: moving frames are blurry, so objects were swept past.
+        With step-and-look the camera stops inside the object's field of view."""
+        for obj in (0.9, 1.45, 1.8, 2.4, 2.7):
+            for start in (0.05, 1.3, 2.7):
+                sim = Sim(pos=start, obj=obj, blind_moving=True)
+                c, s = run(sim, rotations=2)
+                self.assertEqual(s["state"], "found", (obj, start, s))
+                self.assertEqual(sim.vel, 0.0)
+                self.assertLess(abs(sim.pos - obj), sim.half, (obj, start, sim.pos))
+
+    def test_moves_in_short_steps_with_pauses(self):
+        sim = Sim(pos=0.0, obj=None, blind_moving=True)
+        c, s = run(sim, rotations=1)
+        self.assertEqual(s["state"], "not_found")
+        steps = [b - a for a, b in zip([0.0] + sim.stop_positions, sim.stop_positions)]
+        mid = [abs(x) for x in steps if abs(x) > 0.3]               # ignore the short end-stop remnants
+        self.assertGreaterEqual(len(sim.stop_positions), 8, sim.stop_positions)   # many stops, not one long run
+        self.assertTrue(all(0.35 < x < 0.65 for x in mid), mid)      # each step ~0.5 frame-widths
+        self.assertIn(0.0, sim.visited)
+        self.assertIn(Sim.RANGE, sim.visited)
+
+    def test_pauses_are_short(self):
+        """It must not sit waiting: total time stays within ~1.6x of a non-stopping sweep."""
+        sim = Sim(pos=0.0, obj=None)
+        run(sim, rotations=1)
+        self.assertLess(sim.t, 2 * (Sim.RANGE / Sim.FAST + 3.0) * 1.6 + 5, sim.t)
 
     def test_already_in_view(self):
         sim = Sim(pos=1.0, obj=1.1)
