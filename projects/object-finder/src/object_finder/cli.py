@@ -270,6 +270,32 @@ def cmd_benchmark(a):
     print(f"appended row to {a.csv}:\n{json.dumps(row, indent=1)}")
 
 
+# -- web app -----------------------------------------------------------------
+def cmd_serve(a):
+    import socket
+    from .web import FinderApp, serve
+    cap = _open_capture()
+    app = FinderApp(cap, a.detector, a.conf, a.imgsz, a.queries).start()
+    ip = "localhost"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("192.0.2.1", 9))
+            ip = sk.getsockname()[0]
+    except OSError:
+        pass
+    print(f"object finder: http://{ip}:{a.port}/   (Ctrl+C to stop)", flush=True)
+    if a.host != "127.0.0.1":
+        print("WARNING: no login - anyone on this network can view the camera. "
+              "Use --host 127.0.0.1 with an SSH tunnel to keep it private.", flush=True)
+    try:
+        serve(app, a.host, a.port)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop()
+        cap.stop()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="object_finder", description=__doc__)
     p.add_argument("-v", "--verbose", action="store_true")
@@ -319,6 +345,15 @@ def main(argv=None):
     s.add_argument("--csv", default=str(paths.RESULTS_CSV))
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_benchmark)
+
+    s = sub.add_parser("serve", help="web app: live annotated view + 'find the <object>'")
+    s.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = whole LAN (default), 127.0.0.1 = this board only")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--detector", choices=["yolo-world", "yolo11n"], default="yolo-world")
+    s.add_argument("--queries", nargs="+", default=["mug", "chair", "laptop"])
+    s.add_argument("--conf", type=float, default=0.25)
+    s.add_argument("--imgsz", type=int, default=640)
+    s.set_defaults(fn=cmd_serve)
 
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,

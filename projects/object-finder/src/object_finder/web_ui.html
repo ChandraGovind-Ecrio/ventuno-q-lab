@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Object finder</title>
+<style>
+  :root { --bg:#f5f6f8; --fg:#1b1f24; --card:#fff; --line:#d8dce2; --mute:#667085; --acc:#0b6bcb; --ok:#14804a; --warn:#b54708; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --fg:#e8eaed; --card:#1d2227; --line:#303740; --mute:#9aa4b2; --acc:#5aa9ff; --ok:#4cd08a; --warn:#f0a35e; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
+  main { max-width:1100px; margin:0 auto; display:grid; gap:14px; }
+  h1 { font-size:20px; margin:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  form { display:flex; gap:8px; flex-wrap:wrap; }
+  input[type=text] { flex:1 1 220px; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  button, select { padding:10px 16px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--acc); color:#fff; cursor:pointer; }
+  select { background:var(--card); color:var(--fg); }
+  .video { position:relative; background:#000; border-radius:10px; overflow:hidden; aspect-ratio:16/9; }
+  .video img { width:100%; height:100%; object-fit:contain; display:block; }
+  .overlay { position:absolute; left:10px; top:10px; display:flex; gap:6px; flex-wrap:wrap; }
+  .badge { padding:3px 9px; border-radius:99px; font-size:13px; background:rgba(0,0,0,.65); color:#fff; }
+  .badge.ok { background:var(--ok); } .badge.warn { background:var(--warn); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .chip { padding:2px 10px; border:1px solid var(--line); border-radius:99px; font-size:13px; }
+  .chip.bad { border-color:var(--warn); color:var(--warn); }
+  .grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); }
+  dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; }
+  dt { color:var(--mute); } dd { margin:0; font-variant-numeric:tabular-nums; }
+  .mute { color:var(--mute); font-size:13px; }
+  #err { color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Object finder</h1>
+  <div class="card">
+    <form id="f">
+      <input id="q" type="text" placeholder='find the mug   (or: "chair, laptop and keyboard")' autocomplete="off" autofocus>
+      <button>Find</button>
+      <select id="det" title="Detector">
+        <option value="yolo-world">YOLO-World (any word)</option>
+        <option value="yolo11n">YOLO11n (COCO only, faster)</option>
+      </select>
+    </form>
+    <div class="chips" id="chips"></div>
+    <div class="mute" id="note"></div>
+  </div>
+
+  <div class="video">
+    <img id="v" src="/stream.mjpg" alt="Live annotated camera view">
+    <div class="overlay"><span class="badge" id="b1">connecting…</span><span class="badge" id="b2" hidden></span></div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><b>Target</b>
+      <dl><dt>Object</dt><dd id="t-label">—</dd><dt>Confidence</dt><dd id="t-score">—</dd>
+      <dt>Horizontal</dt><dd id="t-dx">—</dd><dt>Vertical</dt><dd id="t-dy">—</dd></dl>
+      <div class="mute">Offset from frame centre: −100% left/top … +100% right/bottom. A later PTZ stage will drive this to 0. Camera pan/tilt is not connected yet.</div>
+    </div>
+    <div class="card"><b>Performance</b>
+      <dl><dt>Inference</dt><dd id="p-ms">—</dd><dt>Detections/s</dt><dd id="p-fps">—</dd>
+      <dt>Stream</dt><dd id="p-cap">—</dd><dt>Frame age</dt><dd id="p-age">—</dd></dl>
+    </div>
+    <div class="card"><b>All detections</b><div id="all" class="mute">—</div></div>
+  </div>
+  <div id="err"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const pct = v => (v >= 0 ? "+" : "−") + Math.abs(v * 100).toFixed(0) + "%";
+async function post(url, body) {
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+$("f").onsubmit = async e => {
+  e.preventDefault();
+  try { await post("/api/find", {text:$("q").value}); $("err").textContent = ""; }
+  catch (x) { $("err").textContent = x.message; }
+};
+$("det").onchange = () => post("/api/detector", {name:$("det").value}).catch(x => $("err").textContent = x.message);
+let first = true;
+async function tick() {
+  try {
+    const s = await (await fetch("/api/status", {cache:"no-store"})).json();
+    if (first) { $("det").value = s.detector; $("q").value = "find the " + s.pending_queries.join(", "); first = false; }
+    $("chips").innerHTML = s.pending_queries.map(q =>
+      `<span class="chip ${s.unmapped.includes(q) ? "bad" : ""}">${q.replace(/[<>&]/g, "")}</span>`).join("");
+    $("note").textContent = s.unmapped.length ? `YOLO11n can't detect: ${s.unmapped.join(", ")} (not a COCO class; try YOLO-World)` : "";
+    const t = s.target, b1 = $("b1"), b2 = $("b2");
+    b1.textContent = s.busy || (s.idle ? "paused" : t ? `found ${t.label}` : "searching…");
+    b1.className = "badge" + (t && !s.busy ? " ok" : "");
+    b2.hidden = !t || !t.centered; b2.textContent = "centred"; b2.className = "badge ok";
+    $("t-label").textContent = t ? t.label : "—";
+    $("t-score").textContent = t ? t.score.toFixed(2) : "—";
+    $("t-dx").textContent = t ? pct(t.dx) : "—";
+    $("t-dy").textContent = t ? pct(t.dy) : "—";
+    $("p-ms").textContent = s.infer_ms + " ms";
+    $("p-fps").textContent = s.infer_fps;
+    const c = s.capture;
+    $("p-cap").textContent = c.connected ? `${c.width}×${c.height} @ ${c.capture_fps} fps` : "disconnected";
+    $("p-age").textContent = isFinite(c.frame_age_ms) ? c.frame_age_ms + " ms" : "—";
+    $("all").textContent = s.detections.length ? s.detections.map(d => `${d.label} ${d.score.toFixed(2)}`).join(" · ") : "none";
+    if (s.error) $("err").textContent = s.error;
+  } catch (e) { $("b1").textContent = "server unreachable"; }
+  setTimeout(tick, 500);
+}
+tick();
+</script>
+</body>
+</html>

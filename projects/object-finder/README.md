@@ -99,6 +99,28 @@ Detectors: `yolo11n`, `yolo-world` (ONNX Runtime, default) and `yolo11n-torch`,
 `yolo-world-torch` (PyTorch reference). `OF_THREADS` sets the ORT thread count
 (default 4).
 
+## Web app
+
+```bash
+./run.sh serve                      # then open http://<board-ip>:8000/ on your laptop
+./run.sh serve --host 127.0.0.1     # private: reach it via  ssh -L 8000:localhost:8000 arduino@<board>
+./run.sh serve --detector yolo11n --queries chair laptop --port 8080
+```
+
+Type `find the mug` (also `chair, laptop and keyboard`, `where is the whiteboard`).
+The page shows the annotated live view (best match in green, centre crosshair, line
+to the target), the target's offset from frame centre, latency and stream stats.
+
+- **YOLO-World** accepts any word (up to 16). A word it hasn't seen takes about 10 s
+  once (CLIP loads and encodes it; the board then holds about 1 GB more RAM), then it is cached.
+- **YOLO11n** is faster but only knows COCO classes; words it can't map (e.g. "whiteboard")
+  are shown in orange. "mug" maps to COCO `cup`, "monitor" to `tv`.
+- Detection **pauses** when no page is open (15 s), leaving only the capture thread (~45 % of a core).
+- **No login.** With the default `--host 0.0.0.0` anyone on your network can view the camera.
+  The server only reads from the camera; it never moves it. PTZ is the next stage;
+  the offset shown (`dx`, `dy`) is what a `PTZController` will drive to zero.
+- API: `GET /api/status`, `POST /api/find {"text": ...}`, `POST /api/detector {"name": ...}`, `GET /stream.mjpg`.
+
 ## Benchmark
 
 ```bash
