@@ -21,8 +21,15 @@ def load_env(path: Path = ENV_FILE) -> dict[str, str]:
     return values
 
 
+_SECRET_PARAMS = r"(?:password|passwd|pass|pwd|token|auth|key|secret)"
+
+
 def mask_url(url: str) -> str:
-    """rtsp://user:secret@host/x -> rtsp://user:***@host/x (safe to log)."""
+    """Mask credentials for logging, both forms cameras use:
+    rtsp://user:secret@host/x       -> rtsp://user:***@host/x
+    rtsp://host/x?password=secret   -> rtsp://host/x?password=***
+    """
+    url = re.sub(rf"([?&;]{_SECRET_PARAMS}=)[^&;#]*", r"\1***", url, flags=re.I)
     try:
         parts = urlsplit(url)
         if parts.password is None:
