@@ -66,6 +66,16 @@ class TestPTZ(unittest.TestCase):
             time.sleep(0.1)
         self.assertNotIn(("stop",), self.f.calls)
 
+    def test_stop_on_connect_halts_a_camera_left_moving(self):
+        self.f = Fake()
+        s = PTZService(lambda: self.f, stop_on_connect=True)
+        self.addCleanup(s.close)
+        self.assertTrue(wait(lambda: self.f.calls), "no initial stop")
+        self.assertEqual(self.f.calls[0], ("stop",))
+        s.move(0.5, 0)
+        wait(lambda: len(self.f.calls) >= 2)
+        self.assertEqual(self.f.calls[1][0], "move")
+
     def test_stop_is_repeated_and_cancelled_by_a_new_move(self):
         s = self.make(hold_s=5)
         s.move(0.5, 0)

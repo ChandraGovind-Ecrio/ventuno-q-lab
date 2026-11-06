@@ -67,8 +67,9 @@ class PTZService:
     thread) so a slow/unreachable camera never blocks startup; it retries every 5 s."""
 
     def __init__(self, factory: Callable[[], PTZController], hold_s: float = 1.2,
-                 resend_s: float = 0.8):
+                 resend_s: float = 0.8, stop_on_connect: bool = False):
         self._factory = factory
+        self._stop_on_connect = stop_on_connect      # a previous run may have died mid-move
         self.hold_s, self.resend_s = hold_s, resend_s
         self._cond = threading.Condition()
         self._pending: Optional[tuple] = None
@@ -130,6 +131,12 @@ class PTZService:
             self._ctl = self._factory()
             self.connected, self.error = True, ""
             log.info("PTZ connected")
+            if self._stop_on_connect:
+                self._stop_on_connect = False
+                try:
+                    self._ctl.stop()                 # harmless when idle; halts a camera left moving
+                except Exception as e:
+                    log.warning("initial Stop failed: %s", e)
             return True
         except Exception as e:
             self.connected = False
@@ -203,4 +210,4 @@ def from_env(env: dict[str, str]) -> Optional[PTZService]:
     if not (host and user and pw):
         return None
     port = int(env.get("CAMERA_ONVIF_PORT", 80))
-    return PTZService(lambda: OnvifPTZ(host, port, user, pw))
+    return PTZService(lambda: OnvifPTZ(host, port, user, pw), stop_on_connect=True)

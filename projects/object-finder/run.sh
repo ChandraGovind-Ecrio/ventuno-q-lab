@@ -2,7 +2,7 @@
 # Run the object-finder CLI inside the project venv with project-local caches.
 #   ./run.sh                      start the web app (same as ./run.sh serve)
 #   ./run.sh serve --no-ptz       web app with options
-#   ./run.sh snapshot | detect | compare | benchmark | benchmark-stt | lookup-uri   (see --help)
+#   ./run.sh snapshot | detect | compare | benchmark | benchmark-stt | lookup-uri | ptz-stop   (see --help)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/env.sh"

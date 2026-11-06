@@ -341,6 +341,25 @@ def cmd_benchmark_stt(a):
     print(f"appended row to {a.csv}:\n{json.dumps(row, indent=1)}")
 
 
+# -- emergency stop ------------------------------------------------------------
+def cmd_ptz_stop(a):
+    """Tell the camera to stop moving (e.g. after a server was killed mid-pan)."""
+    from .ptz import from_env
+    ptz = from_env(load_env())
+    if ptz is None:
+        raise SystemExit("set CAMERA_HOST / CAMERA_USER / CAMERA_PASSWORD in .env")
+    t0 = time.time()
+    while not ptz.connected and time.time() - t0 < 20:
+        time.sleep(0.2)
+    if not ptz.connected:
+        raise SystemExit(f"could not reach the camera: {ptz.error or 'timed out'}")
+    for _ in range(3):
+        ptz.stop()
+        time.sleep(0.7)
+    ptz.close()
+    print("sent Stop to the camera")
+
+
 # -- web app -----------------------------------------------------------------
 def cmd_serve(a):
     import socket
@@ -381,10 +400,16 @@ def cmd_serve(a):
     if a.host != "127.0.0.1":
         print("WARNING: no login - anyone on this network can view AND MOVE the camera. "
               "Use --host 127.0.0.1 with an SSH tunnel to keep it private.", flush=True)
+    import signal
+
+    def _graceful(signum, _frame):        # kill / closing the SSH session must also stop the camera
+        raise KeyboardInterrupt
+    for sg in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sg, _graceful)
     try:
         serve(app, a.host, a.port, tls_files)
     except KeyboardInterrupt:
-        pass
+        print("shutting down: stopping search and camera...", flush=True)
     finally:
         app.stop()
         if ptz:
@@ -456,6 +481,9 @@ def main(argv=None):
     s.add_argument("--csv", default=str(paths.RESULTS_CSV))
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_benchmark_stt)
+
+    s = sub.add_parser("ptz-stop", help="emergency: tell the camera to stop moving")
+    s.set_defaults(fn=cmd_ptz_stop)
 
     s = sub.add_parser("serve", help="web app: live annotated view + 'find the <object>'")
     s.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = whole LAN (default), 127.0.0.1 = this board only")
