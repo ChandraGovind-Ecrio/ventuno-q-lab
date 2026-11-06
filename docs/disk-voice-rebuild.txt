@@ -1,0 +1,18 @@
+== VOICE REBUILD TEST (2026-11-06T07:37:28+00:00) ==
+before teardown:
+  used,avail MB:21203 32551
+  1656	.venv
+  859	models
+  470	.cache
+  9	data
+[teardown] removing .venv (1.7G)
+[teardown] removing models (859M)
+[teardown] removing .cache (470M)
+[teardown] free disk: 32551 MB -> 35535 MB (freed 2984 MB)
+after teardown:
+  used,avail MB:18220 35535
+after setup (fresh, from pinned files):
+  used,avail MB:21034 32721
+  1547	.venv
+  859	models
+  409	.cache

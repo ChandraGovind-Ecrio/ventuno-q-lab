@@ -2,3 +2,16 @@
 yolo11n.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt 0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1
 yolov8s-worldv2.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8s-worldv2.pt 9b2c17ab6124a913e9b3a5c170617920d91b0f01111a8479da69f00e2cf27792
 clip/ViT-B-32.pt https://openaipublic.azureedge.net/clip/models/40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af/ViT-B-32.pt 40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af
+# Speech-to-text: Moonshine (Useful Sensors, MIT licence), ONNX, Hugging Face UsefulSensors/moonshine @ 48b4e427b587bcf67797a5be706d6ddc4a298149
+# ONNX file hashes are the Git-LFS sha256 published by Hugging Face; tokenizer/sample hashes were computed on first download.
+moonshine/tiny/float/decoder_model_merged.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/tiny/float/decoder_model_merged.onnx 4131cef00b62942e9cdef691101f2cc7dbbcd828d71eee8c6c46c28fd051d6cb
+moonshine/tiny/float/encoder_model.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/tiny/float/encoder_model.onnx cbbf580f703b2af2137e0f6d14cd87f31cc67bd858bfd8715403a9489982d1a5
+moonshine/tiny/quantized/decoder_model_merged.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/tiny/quantized/decoder_model_merged.onnx eed87831c3a6103534aae7d47a5d485025c659a1323901513961c39fe8a1a367
+moonshine/tiny/quantized/encoder_model.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/tiny/quantized/encoder_model.onnx c6fc4b7bc5af75c0591fd157a1f3829b533d18e9769a888fd95a62e470dd4f4a
+moonshine/base/quantized/decoder_model_merged.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/base/quantized/decoder_model_merged.onnx cc9f3cd6698a369c6008b41aa60aa3fb3322e7f03c9bdf19d8e6b7200afca4f3
+moonshine/base/quantized/encoder_model.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/base/quantized/encoder_model.onnx 1dd9ab0a7f987113d30affcba5a068d11c8f90fa0223caa3e491ade431ad9751
+moonshine/base/float/decoder_model_merged.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/base/float/decoder_model_merged.onnx 58778763ca8438963190244d6b26572bdca2cedec56a4b91e828f3f2d69ef3c5
+moonshine/base/float/encoder_model.onnx https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/base/float/encoder_model.onnx 153e128e7abd64a74ee47f2c3f585c3171c4d46cbb368b032827934c4e01e779
+moonshine/tokenizer.json https://huggingface.co/UsefulSensors/moonshine/resolve/48b4e427b587bcf67797a5be706d6ddc4a298149/onnx/merged/base/float/tokenizer.json ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9
+# Public-domain speech sample (JFK, 11 s) used by benchmark-stt (trimmed to 3 s)
+samples/jfk.flac https://github.com/openai/whisper/raw/main/tests/jfk.flac 63a4b1e4c1dc655ac70961ffbf518acd249df237e5a0152faae9a4a836949715

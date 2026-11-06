@@ -86,6 +86,19 @@ class _ORTBase(Detector):
     def weight_files(self) -> list[Path]:
         return [self.onnx_path]
 
+    def count_ops(self, frame, queries=None):
+        """Operations executed for one detect() call (ORT profiler, real shapes). See common/ort_ops.py."""
+        import onnxruntime as ort
+        from common import ort_ops
+        saved = self.session
+        so = ort_ops.profiling_options(self.threads, paths.CACHE_DIR / "ort_profile", self.name)
+        self.session = ort.InferenceSession(str(self.onnx_path), so, providers=["CPUExecutionProvider"])
+        try:
+            self.detect(frame, queries)
+            return ort_ops.finish([self.session])
+        finally:
+            self.session = saved
+
     def _run(self, frame, feeds_extra: dict, cols, names) -> Detections:
         x, r, pad = letterbox(frame, self.imgsz)
         self.last_input_hw = x.shape[2:]

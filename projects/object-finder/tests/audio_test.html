@@ -1,0 +1,62 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>audio tests</title>
+<style>body{font:22px monospace;padding:16px} .p{color:#0a0} .f{color:#c00;font-weight:bold}</style></head>
+<body><div id="out"></div>
+<script src="../src/object_finder/web_audio.js"></script>
+<script>
+// Runs the pure audio helpers from web_audio.js in a real browser engine (no mic needed).
+//   firefox --headless --screenshot out.png file:///.../tests/audio_test.html
+const out = document.getElementById("out");
+let fails = 0;
+function check(name, ok, detail) {
+  if (!ok) fails++;
+  out.insertAdjacentHTML("beforeend", `<div class="${ok ? "p" : "f"}">${ok ? "PASS" : "FAIL"} ${name}${detail ? " - " + detail : ""}</div>`);
+}
+try {
+  // downsample: 48 kHz -> 16 kHz keeps a 440 Hz tone (right length, tone energy, amplitude)
+  const sr = 48000, n = sr, tone = new Float32Array(n);
+  for (let i = 0; i < n; i++) tone[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / sr);
+  const d = AudioUtil.downsample(tone, sr, 16000);
+  check("downsample length 48k->16k", d.length === 16000, d.length);
+  check("downsample keeps 440 Hz amplitude", Math.abs(AudioUtil.rms(d) - 0.5 / Math.SQRT2) < 0.01, AudioUtil.rms(d).toFixed(4));
+  // non-integer ratio 44.1k -> 16k
+  const t44 = new Float32Array(44100);
+  for (let i = 0; i < t44.length; i++) t44[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / 44100);
+  const d44 = AudioUtil.downsample(t44, 44100, 16000);
+  check("downsample length 44.1k->16k", Math.abs(d44.length - 16000) <= 1, d44.length);
+  check("downsample 44.1k keeps amplitude", Math.abs(AudioUtil.rms(d44) - 0.5 / Math.SQRT2) < 0.015, AudioUtil.rms(d44).toFixed(4));
+  check("no upsampling", AudioUtil.downsample(new Float32Array(10), 8000, 16000).length === 10);
+  // PCM16 conversion and clipping
+  const p = AudioUtil.toPCM16(Float32Array.from([0, 1, -1, 2, -2, 0.5]));
+  check("toPCM16 values + clipping", p[0] === 0 && p[1] === 32767 && p[2] === -32768 && p[3] === 32767 && p[4] === -32768 && Math.abs(p[5] - 16383) <= 1, Array.from(p).join(","));
+  check("concat", AudioUtil.concat([Float32Array.of(1, 2), Float32Array.of(3)]).join() === "1,2,3");
+
+  // Endpointer: silence (0.002) 0.3 s, speech (0.1) 1 s, silence -> done after 1 s of quiet
+  let ep = new Endpointer(), st, doneAt = -1, t = 0;
+  const seq = [[0.002, 300], [0.1, 1000], [0.002, 2000]];
+  for (const [lvl, total] of seq) for (let k = 0; k < total / 50; k++) { st = ep.push(lvl, 50); t += 50; if (st === "done" && doneAt < 0) doneAt = t; }
+  check("endpointer ends 1 s after speech stops", ep.reason === "silence" && Math.abs(doneAt - 2300) <= 100, `reason=${ep.reason} at ${doneAt} ms`);
+  // no speech at all -> gives up after waitMs
+  ep = new Endpointer(); st = ""; t = 0;
+  while (st !== "done" && t < 20000) { st = ep.push(0.002, 50); t += 50; }
+  check("endpointer gives up when nobody speaks", ep.reason === "no-speech" && Math.abs(t - 6000) <= 100, `${ep.reason} at ${t} ms`);
+  // continuous speech -> hard cap
+  ep = new Endpointer(); st = ""; t = 0;
+  while (st !== "done" && t < 30000) { st = ep.push(0.1, 50); t += 50; }
+  check("endpointer caps recording length", ep.reason === "max-length" && Math.abs(t - 10000) <= 100, `${ep.reason} at ${t} ms`);
+  // a short click (< minSpeechMs) must not count as speech
+  ep = new Endpointer(); st = ""; t = 0; const click = [[0.002, 300], [0.2, 100], [0.002, 6000]];
+  for (const [lvl, total] of click) for (let k = 0; k < total / 50; k++) { st = ep.push(lvl, 50); t += 50; if (st === "done") break; }
+  check("short click is not speech", ep.started === false && ep.reason === "no-speech", `started=${ep.started} reason=${ep.reason}`);
+  // speaking from the very first moment (during noise calibration) must still be detected
+  ep = new Endpointer(); st = ""; t = 0; doneAt = -1;
+  for (const [lvl, total] of [[0.1, 1200], [0.002, 3000]]) for (let k = 0; k < total / 50; k++) { st = ep.push(lvl, 50); t += 50; if (st === "done" && doneAt < 0) doneAt = t; }
+  check("speech that starts immediately is detected", ep.started === true && ep.reason === "silence", `started=${ep.started} reason=${ep.reason} at ${doneAt} ms`);
+  // noisy room: noise floor 0.02 raises the threshold, steady noise is not speech
+  ep = new Endpointer(); st = ""; t = 0;
+  while (st !== "done" && t < 20000) { st = ep.push(0.02, 50); t += 50; }
+  check("steady background noise is not speech", ep.started === false, `threshold=${ep.threshold.toFixed(3)} reason=${ep.reason}`);
+  check("MicRecorder.supported() is callable", typeof MicRecorder.supported() === "boolean", String(MicRecorder.supported()));
+} catch (e) { check("no exception", false, e.message); }
+out.insertAdjacentHTML("afterbegin", `<h2 class="${fails ? "f" : "p"}">${fails ? fails + " FAILED" : "ALL PASSED"}</h2>`);
+</script></body></html>

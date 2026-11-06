@@ -200,7 +200,8 @@ def cmd_compare(a):
 
 # -- stage 4 -----------------------------------------------------------------
 def cmd_benchmark(a):
-    from common.harness import ResourceMonitor, append_csv_row, code_size_kb, file_size_mb, run_benchmark
+    from common.harness import (ResourceMonitor, append_csv_row, build_row, code_size_kb,
+                                file_size_mb, run_benchmark)
     mon = ResourceMonitor(interval_s=0.2).start()   # before torch import: peak covers load
     cap = _open_capture()
     try:
@@ -234,6 +235,21 @@ def cmd_benchmark(a):
         mon.stop()
     print(res.summary())
 
+    # Operations per inference: separate profiling pass AFTER the timed run (peak RAM already read).
+    gops, ops_note = None, "GOPs n/a"
+    try:
+        from .detectors import make_detector
+        counter = det if hasattr(det, "count_ops") else make_detector(
+            a.detector.removesuffix("-torch"), conf=a.conf, imgsz=a.imgsz)
+        oc = counter.count_ops(first.image, a.queries)
+        gops = oc.gops
+        ops_note = (f"GOPs = 2xMACs of Conv/MatMul executed for one frame, counted with the ORT profiler"
+                    f"{'' if counter is det else ' on the ONNX twin of this network'}"
+                    f"{'; uncounted ' + str(dict(oc.uncounted)) if oc.uncounted else ''}")
+    except Exception as e:
+        log.warning("op counting failed: %s", e)
+        ops_note = f"GOPs n/a ({type(e).__name__})"
+
     r = a.imgsz / max(W, H)
     in_w, in_h = (math.ceil(W * r / 32) * 32, math.ceil(H * r / 32) * 32)
     weights = det.weight_files
@@ -243,7 +259,7 @@ def cmd_benchmark(a):
              f"p50/p95 {res.percentile_ms(50):.0f}/{res.percentile_ms(95):.0f} ms; conf {a.conf}; "
              f"{det.runtime}; queries {'/'.join(a.queries)}; "
              f"CPU incl. RTSP decode (capture alone {cap_cpu:.0f}% @ {cap_fps:.1f} fps); "
-             f"weights {wnote}")
+             f"weights {wnote}; {ops_note}; NPU not used (CPU only)")
     if reconnects:
         notes += f"; WARNING {reconnects} reconnects, max frame age {st['max_age']:.1f}s"
     if a.detector == "yolo-world":
@@ -251,18 +267,73 @@ def cmd_benchmark(a):
                   "; query embeddings from disk cache, CLIP not loaded (needed only for new words)")
     elif a.detector == "yolo-world-torch":
         notes += "; peak RAM includes CLIP text-encoder load for set_classes"
-    row = {
-        "Project": "Object finder: detector",
-        "Main model(s)": a.label or MODEL_LABELS[a.detector],
-        "Backend": "CPU",
-        "Code size (KB)": f"{code_size_kb(paths.SRC_DIR):.1f}",
-        "Model size (MB)": f"{file_size_mb(*weights):.1f}",
-        "Peak RAM (MB)": f"{res.peak_rss_mb:.0f}",
-        "Avg CPU %": f"{res.avg_cpu_percent:.0f}",
-        "Avg latency (ms)": f"{res.avg_latency_ms:.1f}",
-        "FPS": f"{res.fps:.2f}",
-        "Notes": notes,
-    }
+    row = build_row("Object finder: detector", a.label or MODEL_LABELS[a.detector], "CPU",
+                    code_size_kb(paths.SRC_DIR), file_size_mb(*weights), res.peak_rss_mb,
+                    res.avg_cpu_percent, res.avg_latency_ms, fps_cv=res.fps, gops=gops,
+                    npu_util=0.0, notes=notes)
+    if a.dry_run:
+        print("dry run, not writing CSV:", json.dumps(row, indent=1))
+        return
+    append_csv_row(a.csv, row)
+    print(f"appended row to {a.csv}:\n{json.dumps(row, indent=1)}")
+
+
+# -- stage 5: speech-to-text benchmark -----------------------------------------
+def cmd_benchmark_stt(a):
+    from common.harness import (ResourceMonitor, append_csv_row, build_row, code_size_kb,
+                                file_size_mb, run_benchmark)
+    from .stt import MoonshineSTT, load_audio_file
+    mon = ResourceMonitor(interval_s=0.2).start()          # started before the model loads
+    audio = load_audio_file(a.wav, a.seconds or None)
+    secs = len(audio) / 16000
+    stt = MoonshineSTT(a.model, a.precision, a.threads)
+    stats = {"tokens": 0, "enc": 0.0, "dec": 0.0, "n": 0, "text": ""}
+
+    def step(_):
+        return stt.transcribe(audio)
+
+    def on_result(_x, r, _dt):
+        stats["tokens"] += r.tokens
+        stats["enc"] += r.encoder_ms
+        stats["dec"] += r.decoder_ms
+        stats["n"] += 1
+        stats["text"] = r.text
+
+    print(f"benchmark {stt.name}: warmup {a.warmup}, timed {a.duration:.0f}s, clip {Path(a.wav).name} "
+          f"{secs:.1f}s, {a.threads} threads", flush=True)
+    res = run_benchmark(step, lambda: None, warmup=a.warmup, duration_s=a.duration, monitor=mon,
+                        on_result=on_result)
+    mon.stop()
+    print(res.summary())
+    print(f"last transcript: {stats['text']!r}")
+
+    gops, ops_note = None, "GOPs n/a"
+    try:
+        oc, r1 = stt.count_ops(audio)
+        gops = oc.gops
+        ops_note = (f"GOPs = 2xMACs of Conv/MatMul executed for one {secs:.1f}s clip (encoder + {r1.tokens} "
+                    f"decoder steps), counted with the ORT profiler"
+                    f"{'; uncounted ' + str(dict(oc.uncounted)) if oc.uncounted else ''}")
+    except Exception as e:
+        log.warning("op counting failed: %s", e)
+        ops_note = f"GOPs n/a ({type(e).__name__})"
+
+    n = max(stats["n"], 1)
+    tok_s = stats["tokens"] / (sum(res.latencies_ms) / 1000.0) if res.latencies_ms else None
+    weights = stt.weight_files
+    kind = "int8 dynamic-quantised" if a.precision == "quantized" else "fp32"
+    notes = (f"{kind}; {stt.runtime}; clip {Path(a.wav).name} trimmed to {secs:.1f}s "
+             f"(not a 'find' command; real speech); {res.n} timed transcriptions back-to-back; "
+             f"p50/p95 {res.percentile_ms(50):.0f}/{res.percentile_ms(95):.0f} ms; "
+             f"real-time factor {res.avg_latency_ms / 1000 / secs:.2f}; "
+             f"encoder/decoder {stats['enc'] / n:.0f}/{stats['dec'] / n:.0f} ms; "
+             f"{stats['tokens'] / n:.1f} tokens/run, Tokens/s = decoder tokens / total transcription time "
+             f"(speech decoder, not an LLM); transcript {stats['text']!r}; {ops_note}; "
+             f"NPU not used (CPU only); no CV frames so FPS n/a")
+    row = build_row("Object finder: speech-to-text", a.label or stt.name, "CPU",
+                    code_size_kb(paths.SRC_DIR), file_size_mb(*weights), res.peak_rss_mb,
+                    res.avg_cpu_percent, res.avg_latency_ms, fps_cv=None, tokens_s=tok_s, gops=gops,
+                    npu_util=0.0, notes=notes)
     if a.dry_run:
         print("dry run, not writing CSV:", json.dumps(row, indent=1))
         return
@@ -281,7 +352,21 @@ def cmd_serve(a):
         ptz = from_env(load_env())
         if ptz is None:
             log.warning("PTZ disabled: set CAMERA_HOST/CAMERA_USER/CAMERA_PASSWORD in .env")
-    app = FinderApp(cap, a.detector, a.conf, a.imgsz, a.queries, ptz=ptz).start()
+    stt = None
+    if not a.no_stt:
+        from .stt import SttService
+        stt = SttService(a.stt_model, a.stt_precision, a.stt_threads,
+                         paths.DATA_DIR / "audio" if a.save_audio else None)
+    app = FinderApp(cap, a.detector, a.conf, a.imgsz, a.queries, ptz=ptz, stt=stt).start()
+    tls_files, scheme = None, "http"
+    if not a.no_https:
+        from . import tls
+        if tls.available():
+            cert, key, _ips = tls.ensure_cert()
+            tls_files, scheme = (cert, key), "https"
+        else:
+            log.warning("openssl not found: serving plain HTTP, so the browser will block the microphone "
+                        "(except at http://localhost via an SSH tunnel)")
     ip = "localhost"
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
@@ -289,12 +374,15 @@ def cmd_serve(a):
             ip = sk.getsockname()[0]
     except OSError:
         pass
-    print(f"object finder: http://{ip}:{a.port}/   (Ctrl+C to stop)", flush=True)
+    print(f"object finder: {scheme}://{ip}:{a.port}/   (Ctrl+C to stop)", flush=True)
+    if scheme == "https":
+        print("  Your browser will warn that the certificate is self-signed (it is made on this board): "
+              "choose Advanced > Proceed once. HTTPS is what lets the microphone work.", flush=True)
     if a.host != "127.0.0.1":
         print("WARNING: no login - anyone on this network can view AND MOVE the camera. "
               "Use --host 127.0.0.1 with an SSH tunnel to keep it private.", flush=True)
     try:
-        serve(app, a.host, a.port)
+        serve(app, a.host, a.port, tls_files)
     except KeyboardInterrupt:
         pass
     finally:
@@ -354,6 +442,21 @@ def main(argv=None):
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_benchmark)
 
+    s = sub.add_parser("benchmark-stt", help="speech-to-text: warmup + timed run -> CSV row")
+    s.add_argument("--model", choices=["tiny", "base"], default="tiny")
+    s.add_argument("--precision", choices=["float", "quantized"], default="float")
+    s.add_argument("--threads", type=int, default=4)
+    s.add_argument("--wav", default=str(paths.MODELS_DIR / "samples" / "jfk.flac"),
+                   help="speech clip (wav/flac/...; default: public-domain JFK sample)")
+    s.add_argument("--seconds", type=float, default=3.0,
+                   help="trim the clip to this many seconds (a voice command is short); 0 = whole clip")
+    s.add_argument("--warmup", type=int, default=10)
+    s.add_argument("--duration", type=float, default=60.0)
+    s.add_argument("--label", help="override 'Main model(s)'")
+    s.add_argument("--csv", default=str(paths.RESULTS_CSV))
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_benchmark_stt)
+
     s = sub.add_parser("serve", help="web app: live annotated view + 'find the <object>'")
     s.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = whole LAN (default), 127.0.0.1 = this board only")
     s.add_argument("--port", type=int, default=8000)
@@ -362,6 +465,14 @@ def main(argv=None):
     s.add_argument("--conf", type=float, default=0.25)
     s.add_argument("--imgsz", type=int, default=640)
     s.add_argument("--no-ptz", action="store_true", help="view only; never send PTZ commands")
+    s.add_argument("--no-https", action="store_true",
+                   help="plain HTTP (the browser then blocks the microphone except at http://localhost)")
+    s.add_argument("--no-stt", action="store_true", help="disable the microphone / speech-to-text")
+    s.add_argument("--stt-model", choices=["tiny", "base"], default="base")
+    s.add_argument("--stt-precision", choices=["float", "quantized"], default="quantized")
+    s.add_argument("--stt-threads", type=int, default=4)
+    s.add_argument("--save-audio", action="store_true",
+                   help="keep each recording as data/audio/voice-*.wav (off by default: your voice is not stored)")
     s.set_defaults(fn=cmd_serve)
 
     a = p.parse_args(argv)

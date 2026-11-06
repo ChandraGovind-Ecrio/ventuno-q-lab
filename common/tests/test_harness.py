@@ -69,6 +69,23 @@ class TestCsv(unittest.TestCase):
             with self.assertRaises(ValueError):
                 harness.append_csv_row(p, {"Project": "x"})
 
+    def test_build_row_derived_columns(self):
+        r = harness.build_row("P", "M", "CPU", code_kb=2048, model_mb=10.0, peak_ram_mb=1000,
+                              avg_cpu=250, latency_ms=100.0, fps_cv=9.5, gops=50.0,
+                              total_ram=10000.0, notes="n")
+        self.assertEqual(list(r), harness.CSV_COLUMNS)
+        self.assertEqual(r["ROM total (MB)"], "12.0")              # 2048 KB = 2 MB + 10 MB
+        self.assertEqual(r["RAM % of total"], "10.00")
+        self.assertEqual(r["Achieved TOPS"], "0.5000")             # 50 GOPs / 0.1 s = 500 GOPS
+        self.assertEqual(r["Tokens/s (LLM)"], "n/a")
+        self.assertEqual(r["NPU util %"], "0")
+        r2 = harness.build_row("P", "M", "CPU", 1, 1, 100, 50, 10.0, total_ram=1000.0)   # no gops
+        self.assertEqual(r2["Achieved TOPS"], "n/a")
+        self.assertEqual(r2["GOPs per inference"], "n/a")
+
+    def test_total_ram_is_plausible(self):
+        self.assertGreater(harness.total_ram_mb(), 500)
+
     def test_sizes(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "a.py").write_bytes(b"x" * 2048)

@@ -1,10 +1,9 @@
-# Object finder (stages 1–4: stream, detectors, benchmarks)
+# Object finder
 
-Goal of the whole project: say/type "find the mug" in a web app on the board and
-the PTZ camera pans until the object is centred with a box around it. This
-folder currently covers **live RTSP capture, two detectors and benchmarking**.
-PTZ control, the web app and speech-to-text are not built yet; `ptz.py` and
-`web.py` only define where they plug in.
+Say or type "find the chair" in a web app on the board and the PTZ camera looks around until
+it sees one, with a box drawn around it. Built so far: live RTSP capture, two detectors
+(YOLO11n, YOLO-World), benchmarks, the web app with PTZ controls, the look-around search,
+and on-board speech-to-text (a mic button). Not built: centring the camera on the object.
 
 Target: Arduino VENTUNO Q (Ubuntu 24.04 aarch64, Python 3.12, 4× Cortex-A78C +
 4× Cortex-A55, 16 GB). CPU only. NPU/GPU, MCU and App Lab are not used.
@@ -24,12 +23,16 @@ src/object_finder/
     coco.py          COCO names + query synonyms (mug->cup, monitor->tv, ...)
   export_onnx.py     setup-time .pt -> .onnx export
   annotate.py        headless box drawing
-  cli.py             snapshot | lookup-uri | detect | compare | benchmark
-  ptz.py, web.py     interfaces/placeholders for later stages
-tests/               credential-masking tests
+  cli.py             snapshot | lookup-uri | detect | compare | benchmark | benchmark-stt | serve
+  ptz.py             ONVIF PTZ + dead-man stop;  search.py  look-around search controller
+  web.py, web_ui.html, web_audio.js   web app (stdlib HTTP/HTTPS, MJPEG, mic recorder)
+  stt.py             Moonshine speech-to-text (ONNX Runtime) + SttService
+  commands.py        typed/spoken text -> queries ("find the chair" -> ["chair"])
+  tls.py             self-signed HTTPS certificate (needed for the browser microphone)
+tests/               unit tests (41) + audio_test.html (browser audio logic, run in Firefox)
 setup.sh teardown.sh run.sh env.sh
 requirements.in      top-level pins; requirements.txt = full freeze that installed on the board
-models.txt           downloaded weights: name, URL, sha256
+models.txt           downloaded weights: name, URL, sha256 (YOLO, CLIP, Moonshine, sample clip)
 ```
 
 The shared measurement harness lives in `../../common/` (repo root).
@@ -102,10 +105,16 @@ Detectors: `yolo11n`, `yolo-world` (ONNX Runtime, default) and `yolo11n-torch`,
 ## Web app
 
 ```bash
-./run.sh serve                      # then open http://<board-ip>:8000/ on your laptop
+./run.sh serve                      # then open https://<board-ip>:8000/ on your laptop
 ./run.sh serve --host 127.0.0.1     # private: reach it via  ssh -L 8000:localhost:8000 arduino@<board>
+                                    #   (then open http://localhost:8000/ , which browsers treat as secure)
 ./run.sh serve --detector yolo11n --queries chair laptop --port 8080
+./run.sh serve --no-https | --no-stt | --no-ptz   # turn features off
 ```
+
+It serves **HTTPS** with a certificate made on the board (self-signed, stored in `.cache/tls/`),
+because browsers only allow the microphone on secure pages. Your browser warns once
+(Advanced, then Proceed). The old `http://` URL no longer works unless you pass `--no-https`.
 
 Type `find the mug` (also `chair, laptop and keyboard`, `where is the whiteboard`).
 The page shows the annotated live view (best match in green, centre crosshair, line
@@ -121,6 +130,32 @@ to the target), the target's offset from frame centre, latency and stream stats.
 - API: `GET /api/status`, `POST /api/find {"text": ...}`, `POST /api/detector {"name": ...}`,
   `POST /api/ptz {"action": "move"|"stop"|"home", "pan", "tilt", "zoom"}`, `GET /stream.mjpg`
   (search endpoints below).
+
+### Voice (microphone)
+
+Press **Speak** and say "find the chair" or "find the whiteboard". It stops listening when you
+stop talking (or click again), transcribes on the board, and starts the same look-around search
+as typing (honouring the "Look around" tick box). The transcript is put in the text box.
+
+- **On-board and private.** Audio goes from your browser to the board only, is transcribed
+  with Moonshine (ONNX Runtime, CPU) and is not stored (`--save-audio` keeps a WAV in `data/audio/`
+  if you want recordings for benchmarking). No cloud service is used.
+- **It needs a "find ..." trigger** ("find", "look for", "search for", "where is", "show me", with
+  optional "hey/please/can you"). Speech models invent words like "you" or "thank you" from noise, and
+  those must never start a camera search; anything else just shows what was heard.
+- **Model.** `--stt-model base --stt-precision quantized` (default): about 200 ms for a 3 s command.
+  `tiny` is faster and smaller, `float` is full precision (all four are in the results file).
+- **Why not Whisper.** Whisper always encodes a padded 30 s window. Measured here (faster-whisper,
+  int8): tiny.en 1.3 s for a 3 s clip at best (only when pinned to the fast cores; 2.9-3.3 s by default)
+  and base.en 5.7 s, and tiny.en misheard the sample sentence. Moonshine scales with the audio length:
+  0.12-0.21 s, and transcribed it correctly. (These Whisper numbers are from a quick probe, not the
+  benchmark harness, so they are not in the results file.)
+- **Browser requirements.** HTTPS (or localhost), a microphone permission, and a browser with AudioWorklet
+  (current Chrome, Edge, Firefox, Safari). The recorder logic is tested in Firefox with
+  `firefox --headless --screenshot out.png file:///.../tests/audio_test.html`; actual speech through a
+  real microphone has not been tested.
+- API: `POST /api/stt?search=1&rotations=2` with the raw 16 kHz mono 16-bit PCM as the body
+  (header `X-Sample-Rate` for other rates). Returns the text, timings and, for a command, the queries.
 
 ### Camera control (PTZ)
 
@@ -168,8 +203,27 @@ end) until the object is found, or until the sweeps are used up ("Not found").
 ./run.sh benchmark --detector yolo11n --dry-run --duration 10   # print the row, don't write it
 ```
 
-Each run appends one row to `results/benchmarks.csv`.
-- **Code size**: all `src/**/*.py`.
+```bash
+./run.sh benchmark-stt --model base --precision quantized   # speech-to-text: 10 warmup + 60 s timed
+./run.sh benchmark-stt --wav data/audio/voice-....wav --seconds 0   # your own recording, whole clip
+```
+
+Each run appends one row to `results/benchmarks.csv` (16 columns: Project, Main model(s), Backend, Code size,
+Model size, ROM total, Peak RAM, RAM % of total, Avg CPU %, Avg latency, FPS (CV), Tokens/s (LLM),
+GOPs per inference, Achieved TOPS, NPU util %, Notes). Columns that don't apply are `n/a`. The shared
+definitions live in `common/harness.py` (`build_row`), so every project computes them the same way.
+- **Code size**: all `src/**/*.py` when the row was measured (so older rows show a smaller number).
+- **ROM total**: code size + model weights on disk (the project's storage footprint).
+- **RAM % of total**: peak RAM / installed RAM (15,284 MB).
+- **GOPs per inference**: 2 x multiply-accumulates of Conv/MatMul layers actually executed for one
+  inference (one frame, or one 3 s speech clip including every decoder step), counted from ONNX Runtime's
+  profiler with real tensor shapes (`common/ort_ops.py`). It matches Ultralytics' own figure for YOLO11n
+  to within 2 %. Element-wise ops, softmax and normalisation are not counted. INT8 models count the same ops.
+- **Achieved TOPS**: GOPs per inference / average latency / 1000.
+- **NPU util %**: 0, because nothing runs on the NPU (CPU only).
+- **Tokens/s (LLM)**: for speech-to-text, decoder tokens / total transcription time (a speech decoder,
+  not an LLM); `n/a` for vision. **FPS (CV)**: `n/a` for speech.
+- **Code size** (details): all `src/**/*.py`.
 - **Model size**: the weight files the detector loads. For YOLO-World this
   includes the 337.6 MB CLIP file, which is needed for open vocabulary; the
   Notes give the breakdown.
@@ -180,13 +234,16 @@ Each run appends one row to `results/benchmarks.csv`.
   model loads, is in the Notes.
 - **Avg latency**: the full `detect()` call (letterbox + inference + NMS), not
   frame capture.
-- **FPS**: timed inferences ÷ wall time.
+- **FPS (CV)**: timed inferences ÷ wall time.
+- The speech benchmark loops the same 3 s clip (the first 3 s of a public-domain JFK recording, real
+  speech but not a "find" command) back to back for 60 s, so its CPU % is a continuous-load figure; real use
+  is one short burst per command.
 
-Harness tests (about 3 s, using a dummy workload):
+Tests:
 
 ```bash
-.venv/bin/python -m unittest discover -s ../../common/tests -t ../..
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python -m unittest discover -s tests                       # project tests (41), ~12 s
+.venv/bin/python -m unittest common.tests.test_harness common.tests.test_ort_ops   # from the repo root
 ```
 
 ## Teardown
@@ -204,16 +261,23 @@ Camera: 1920×1080 H.264 main stream. It advertises 25 fps but delivers
 **17.1 fps** (the camera's own rate: decoding uses only ~50 % of one core and
 frame age stays at 15–80 ms with no build-up). Capture RSS is about 134 MB.
 
-| Detector | Avg latency | FPS | Peak RAM | Avg CPU |
-|---|---|---|---|---|
-| YOLO11n, ORT | 67.5 ms | 14.8 | 251 MB | 497 % |
-| YOLO-World-s, ORT | 223.6 ms | 4.5 | 330 MB | 476 % |
-| YOLO11n, PyTorch ref | 561.3 ms | 1.8 | 545 MB | 450 % |
-| YOLO-World-s, PyTorch ref | 1493.7 ms | 0.7 | 1945 MB | 388 % |
+| Model | Avg latency | FPS / Tokens/s | Peak RAM | Avg CPU | GOPs | Achieved TOPS |
+|---|---|---|---|---|---|---|
+| YOLO11n, ORT | 67.5 ms | 14.8 fps | 251 MB | 497 % | 3.91 | 0.058 |
+| YOLO-World-s, ORT | 223.6 ms | 4.5 fps | 330 MB | 476 % | 19.21 | 0.086 |
+| YOLO11n, PyTorch ref | 561.3 ms | 1.8 fps | 545 MB | 450 % | 3.91 | 0.007 |
+| YOLO-World-s, PyTorch ref | 1493.7 ms | 0.7 fps | 1945 MB | 388 % | 19.21 | 0.013 |
+| Moonshine tiny (float) | 118.2 ms | 59 tok/s | 388 MB | 525 % | 2.84 | 0.024 |
+| Moonshine tiny (quantized) | 130.5 ms | 54 tok/s | 234 MB | 523 % | 2.87 | 0.022 |
+| Moonshine base (float) | 205.5 ms | 34 tok/s | 666 MB | 478 % | 7.06 | 0.034 |
+| Moonshine base (quantized) | 200.3 ms | 35 tok/s | 318 MB | 479 % | 7.06 | 0.035 |
 
-Disk usage (root filesystem, MB used / available):
-before setup 18162 / 35592 · after setup 20497 / 33257 (+2335) · after
-teardown: see `../../docs/disk-*.txt`.
+The CV rows were migrated to the 16-column layout from their original measurements (nothing re-run);
+only GOPs was measured afterwards. Their Code size is the smaller code of that time.
+
+Disk usage (root filesystem, MB used / available): before the first setup 18162 / 35592. A fresh setup
+with everything (detectors + speech) uses about 2.8 GB: .venv 1.6 GB, models 859 MB, .cache 419 MB
+(see `../../docs/disk-*.txt`). Teardown returned the disk to 18220 used.
 
 Known limitation of the stage-3 comparison: only a chair was in the camera's
 view, so cup/laptop/tv/keyboard are unevaluated. Re-run `detect` + `compare`

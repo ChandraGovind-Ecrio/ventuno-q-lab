@@ -11,3 +11,5 @@ psutil==7.2.2
 onvif-zeep==0.2.12         # optional: RTSP URI lookup helper
 # CLIP text encoder used by YOLO-World set_classes(); Ultralytics' fork, pinned by commit
 clip @ git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40
+tokenizers==0.23.3         # speech-to-text: Moonshine tokenizer (used directly)
+av==16.1.0               # decodes flac/mp3/etc. for `benchmark-stt --wav`

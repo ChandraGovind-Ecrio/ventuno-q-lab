@@ -32,12 +32,19 @@ CSV_COLUMNS = [
     "Backend",
     "Code size (KB)",
     "Model size (MB)",
+    "ROM total (MB)",
     "Peak RAM (MB)",
+    "RAM % of total",
     "Avg CPU %",
     "Avg latency (ms)",
-    "FPS",
+    "FPS (CV)",
+    "Tokens/s (LLM)",
+    "GOPs per inference",
+    "Achieved TOPS",
+    "NPU util %",
     "Notes",
 ]
+NA = "n/a"
 
 MB = 1024 * 1024
 
@@ -249,6 +256,44 @@ def append_csv_row(csv_path: os.PathLike | str, row: dict[str, Any],
         if new:
             w.writeheader()
         w.writerow(row)
+
+
+def total_ram_mb() -> float:
+    """Installed RAM as the kernel sees it (MemTotal), in MB."""
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) / 1024.0
+    return psutil.virtual_memory().total / MB
+
+
+def build_row(project: str, models: str, backend: str, code_kb: float, model_mb: float,
+              peak_ram_mb: float, avg_cpu: float, latency_ms: float, *,
+              fps_cv: Optional[float] = None, tokens_s: Optional[float] = None,
+              gops: Optional[float] = None, npu_util: Optional[float] = 0.0,
+              notes: str = "", total_ram: Optional[float] = None) -> dict:
+    """One results row with every derived column computed the same way for all projects.
+
+    ROM total (MB)   = code size + model weights on disk (storage footprint of the project).
+    RAM % of total   = peak RAM / installed RAM.
+    Achieved TOPS    = GOPs per inference / latency (s) / 1000   (needs both).
+    Inapplicable columns (FPS for a non-CV project, tokens/s for CV, ...) are written "n/a".
+    """
+    total = total_ram if total_ram is not None else total_ram_mb()
+
+    def f(v, nd):
+        return NA if v is None else f"{v:.{nd}f}"
+
+    tops = gops / (latency_ms / 1000.0) / 1000.0 if gops and latency_ms else None
+    return {
+        "Project": project, "Main model(s)": models, "Backend": backend,
+        "Code size (KB)": f(code_kb, 1), "Model size (MB)": f(model_mb, 1),
+        "ROM total (MB)": f(code_kb / 1024.0 + model_mb, 1),
+        "Peak RAM (MB)": f(peak_ram_mb, 0), "RAM % of total": f(100.0 * peak_ram_mb / total, 2),
+        "Avg CPU %": f(avg_cpu, 0), "Avg latency (ms)": f(latency_ms, 1),
+        "FPS (CV)": f(fps_cv, 2), "Tokens/s (LLM)": f(tokens_s, 1),
+        "GOPs per inference": f(gops, 2), "Achieved TOPS": f(tops, 4),
+        "NPU util %": f(npu_util, 0), "Notes": notes,
+    }
 
 
 def code_size_kb(root: os.PathLike | str, pattern: str = "*.py") -> float:

@@ -8,6 +8,9 @@ Standard library only (ThreadingHTTPServer, MJPEG), so it adds no dependencies.
     POST /api/find         {"text": "find the mug", "search": true, "rotations": 2}
                            -> sets queries; with search=true the camera looks around for it
     POST /api/search/cancel  stop a running look-around search
+    POST /api/stt?search=1&rotations=2   body = raw 16 kHz mono PCM16 (X-Sample-Rate header):
+                           transcribes on the board; "find the ..." starts the same search
+    GET  /audio.js         microphone recorder used by the page
     POST /api/detector     {"name": "yolo-world" | "yolo11n"}
     POST /api/ptz          {"action": "move", "pan": -1..1, "tilt": -1..1, "zoom": -1..1}
                            | {"action": "stop"} | {"action": "home"}
@@ -23,43 +26,29 @@ from __future__ import annotations
 
 import json
 import logging
-import re
+import ssl
 import threading
 import time
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qs, urlsplit
 
 import cv2
 
+from .commands import MAX_QUERIES, parse_find, parse_voice          # noqa: F401 (re-exported)
 from .detectors.base import Detections
 from .search import MotionEstimator, SearchController
+from .stt import SttBusy, SttError, SttNotReady
 
 log = logging.getLogger(__name__)
 UI_FILE = Path(__file__).with_name("web_ui.html")
-MAX_QUERIES = 16
+AUDIO_JS = Path(__file__).with_name("web_audio.js")
+MAX_AUDIO_BYTES = 1_000_000         # ~31 s of 16 kHz PCM16; the speech service enforces 15 s
 STREAM_WIDTH = 960
 CENTER_TOL = 0.10          # |offset| below this (of half-frame) counts as centred
 IDLE_AFTER_S = 15.0
-
-
-# -- query parsing -----------------------------------------------------------
-_LEAD = re.compile(r"^(please\s+)?(can you\s+|could you\s+)?(find|locate|look for|search for|"
-                   r"where is|where's|show me|spot)(\s+|$)", re.I)
-_ART = re.compile(r"^(the|a|an|my|some|any)(\s+|$)", re.I)
-
-
-def parse_find(text: str) -> list[str]:
-    """'find the mug and a chair' -> ['mug', 'chair'] (max 16, each <= 40 chars)."""
-    t = re.sub(r"[^a-z0-9 ,&+'-]", " ", text.lower()).strip()
-    t = _LEAD.sub("", t)
-    out: list[str] = []
-    for part in re.split(r",|&|\+|\band\b", t):
-        part = _ART.sub("", re.sub(r"\s+", " ", part).strip()).strip()
-        if part and len(part) <= 40 and part not in out:
-            out.append(part)
-    return out[:MAX_QUERIES]
 
 
 # -- shared state ------------------------------------------------------------
@@ -104,9 +93,10 @@ def pick_target(dets: Detections, w: int, h: int) -> Optional[Target]:
 
 class FinderApp:
     def __init__(self, capture, detector_name: str = "yolo-world", conf: float = 0.25,
-                 imgsz: int = 640, initial_queries=("mug", "chair", "laptop"), ptz=None):
+                 imgsz: int = 640, initial_queries=("mug", "chair", "laptop"), ptz=None, stt=None):
         self.cap = capture
         self.ptz = ptz                       # PTZService or None
+        self.stt = stt                       # SttService or None
         self.conf, self.imgsz = conf, imgsz
         self.hub = FrameHub()
         self._lock = threading.Lock()
@@ -129,13 +119,25 @@ class FinderApp:
                 labels_for=self.match_labels)
 
     # -- API used by HTTP handlers -------------------------------------------
-    def find(self, text: str) -> list[str]:
+    def find_text(self, text: str, search: bool = False, rotations: int = 2) -> dict:
         q = parse_find(text)
         if not q:
             raise ValueError("no object names found in that text")
+        return self.apply_find(q, search, rotations)
+
+    def apply_find(self, queries: list[str], search: bool = False, rotations: int = 2) -> dict:
+        """Set what to look for; with search=True the camera also looks around for it."""
+        if self.search:
+            self.search.cancel("replaced by a new query")
         with self._lock:
-            self._want_queries = q
-        return q
+            self._want_queries = list(queries)
+        if not search:
+            return {"queries": queries, "search": False}
+        if self.search is None:
+            return {"queries": queries, "search": False,
+                    "warning": "PTZ is not available, so the camera can't look around"}
+        self.start_search(queries, rotations)
+        return {"queries": queries, "search": True}
 
     def set_detector(self, name: str):
         from .detectors import DETECTORS
@@ -151,6 +153,7 @@ class FinderApp:
         s["capture"] = self.cap.stats()
         s["ptz"] = self.ptz.state() if self.ptz else None
         s["search"] = self.search.status() if self.search else None
+        s["stt"] = self.stt.state() if self.stt else {"enabled": False}
         for k in ("det_seq", "det_queries", "det_t"):
             s.pop(k, None)
         s["pending_queries"] = list(self._want_queries)
@@ -289,6 +292,14 @@ def make_handler(app: FinderApp):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif path == "/audio.js":
+                body = AUDIO_JS.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
             elif path == "/api/status":
                 self._json(app.status())
             elif path == "/stream.mjpg":
@@ -313,24 +324,46 @@ def make_handler(app: FinderApp):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
+        def _stt(self, n: int):
+            if app.stt is None:
+                return self._json({"error": "speech-to-text is disabled on this server"}, 503)
+            if n <= 0 or n > MAX_AUDIO_BYTES:
+                return self._json({"error": "audio body missing or too large"}, 413)
+            pcm = self.rfile.read(n)
+            qs = parse_qs(urlsplit(self.path).query)
+            try:
+                sr = int(self.headers.get("X-Sample-Rate", 16000))
+                if not 8000 <= sr <= 48000:
+                    raise ValueError("X-Sample-Rate must be 8000-48000")
+                r = app.stt.transcribe_pcm(pcm, sr)
+            except SttBusy as e:
+                return self._json({"error": str(e)}, 429)
+            except SttNotReady as e:
+                return self._json({"error": str(e)}, 503)
+            except (SttError, ValueError) as e:
+                return self._json({"error": str(e)}, 400)
+            queries = parse_voice(r["text"])
+            out = dict(r, queries=queries, search=False)
+            if queries:
+                out.update(app.apply_find(queries, qs.get("search") == ["1"],
+                                          int((qs.get("rotations") or ["2"])[0])))
+            else:
+                out["message"] = (f'Heard "{r["text"]}" - say "find the ..." (for example "find the chair")'
+                                  if r["text"] else "Didn't catch any words - try again")
+            self._json(out)
+
         def do_POST(self):
             app.touch()
             try:
                 n = int(self.headers.get("Content-Length", 0))
+                if self.path.split("?")[0] == "/api/stt":
+                    return self._stt(n)
                 if n > 4096:
                     return self._json({"error": "body too large"}, 413)
                 data = json.loads(self.rfile.read(n) or b"{}")
                 if self.path == "/api/find":
-                    if app.search:
-                        app.search.cancel("replaced by a new query")
-                    q = app.find(str(data.get("text", "")))
-                    if not data.get("search"):
-                        return self._json({"queries": q, "search": False})
-                    if app.search is None:
-                        return self._json({"queries": q, "search": False, "warning":
-                                           "PTZ is not available, so the camera can't look around"})
-                    app.start_search(q, int(data.get("rotations", 2)))
-                    return self._json({"queries": q, "search": True})
+                    return self._json(app.find_text(str(data.get("text", "")), bool(data.get("search")),
+                                                    int(data.get("rotations", 2))))
                 if self.path == "/api/search/cancel":
                     return self._json({"cancelled": bool(app.search and app.search.cancel("stopped by user"))})
                 if self.path == "/api/ptz":
@@ -359,9 +392,25 @@ def make_handler(app: FinderApp):
     return Handler
 
 
-def serve(app: FinderApp, host: str, port: int):
-    srv = ThreadingHTTPServer((host, port), make_handler(app))
-    srv.daemon_threads = True
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):      # clients that hang up / speak plain HTTP to a TLS port
+        import sys
+        if isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def serve(app: FinderApp, host: str, port: int, tls: Optional[tuple] = None):
+    """tls = (cert_path, key_path) serves HTTPS (needed for the browser microphone)."""
+    srv = _Server((host, port), make_handler(app))
+    if tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(str(tls[0]), str(tls[1]))
+        # handshake happens in the handler thread, so a stalled client can't block accept()
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     try:
         srv.serve_forever()
     finally:
