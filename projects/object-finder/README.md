@@ -119,7 +119,8 @@ to the target), the target's offset from frame centre, latency and stream stats.
 - **No login.** With the default `--host 0.0.0.0` anyone on your network can view **and move**
   the camera. Use `--host 127.0.0.1` plus an SSH tunnel to keep it private, or `--no-ptz` for view-only.
 - API: `GET /api/status`, `POST /api/find {"text": ...}`, `POST /api/detector {"name": ...}`,
-  `POST /api/ptz {"action": "move"|"stop"|"home", "pan", "tilt", "zoom"}`, `GET /stream.mjpg`.
+  `POST /api/ptz {"action": "move"|"stop"|"home", "pan", "tilt", "zoom"}`, `GET /stream.mjpg`
+  (search endpoints below).
 
 ### Camera control (PTZ)
 
@@ -133,8 +134,31 @@ Presets are never used, so nothing saved on the camera is overwritten.
 - **This camera moves a lot per hold** (about 1 s at 50 % speed swings the view across the room, and
   tilt reaches the ceiling in about 2 s), and speed is nonlinear. The slider defaults to 20 %;
   use short holds. Directions: right = +pan, up = +tilt, + = zoom in (measured on the camera).
-- Steering by hand is for finding objects; auto-centring on a detected object is not built yet
-  (the offset `dx`/`dy` it needs is already in `/api/status`).
+- Auto-centring on a detected object is not built yet (the offset `dx`/`dy` it needs is already
+  in `/api/status`).
+
+### Look-around search
+
+Tick **Look around with the camera** (on by default), choose 1 or 2 rotations, and press Find. If the
+object is already in view it is reported at once. Otherwise the camera pans (pan 0.20, about 17 s end to
+end) until the object is found, or until the sweeps are used up ("Not found").
+
+- **What a rotation is on this camera.** The pan has hard end-stops and about 355 degrees of range, and the
+  camera reports no position. The search therefore detects an end-stop from the video (the scene stops
+  moving while a pan is commanded) and reverses there. Plan: one leg right to the first end, then 1 or 2
+  full end-to-end passes (about 31 s or 49 s in total). Only the pan axis is swept, at the current tilt;
+  something above or below that band is not seen.
+- **Finding.** 2 consecutive detections at 0.35 confidence or more while moving, then the camera stops, waits
+  for the picture to settle and the object must still be detected (0.30 or more) while stationary.
+  Motion-blur false alarms are ruled out and scanning resumes (ignoring hits for 2 s to move past a look-alike).
+  On success the camera stays where it stopped, with the object somewhere in view (not centred).
+- **It cancels itself** on any manual PTZ action or the Stop search button, when no page has been open for
+  10 s, or when the video stalls. It sends Stop each time, and the dead-man stop covers a crashed server.
+- Measured on the real camera: laptop out of view, found in 6.9 s (0.9 while moving, 0.91 when stopped).
+  Pan 0.20 moves at about 0.17 frame-widths/s; speeds below 0.16 fall into a very slow tier, and 0.3 is
+  too fast for reliable detection.
+- API: `POST /api/find {"text": "...", "search": true, "rotations": 1|2}`, `POST /api/search/cancel`;
+  progress is in `/api/status` under `search`.
 
 ## Benchmark
 

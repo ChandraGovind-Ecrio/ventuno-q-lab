@@ -8,6 +8,7 @@
   :root { --bg:#f5f6f8; --fg:#1b1f24; --card:#fff; --line:#d8dce2; --mute:#667085; --acc:#0b6bcb; --ok:#14804a; --warn:#b54708; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --fg:#e8eaed; --card:#1d2227; --line:#303740; --mute:#9aa4b2; --acc:#5aa9ff; --ok:#4cd08a; --warn:#f0a35e; } }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
   main { max-width:1100px; margin:0 auto; display:grid; gap:14px; }
   h1 { font-size:20px; margin:0; }
@@ -28,6 +29,11 @@
   dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; }
   dt { color:var(--mute); } dd { margin:0; font-variant-numeric:tabular-nums; }
   .mute { color:var(--mute); font-size:13px; }
+  .opts { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:10px; font-size:14px; }
+  .opts select { padding:4px 8px; }
+  #stopsearch { background:var(--warn); padding:6px 14px; }
+  #sbar { margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--line); font-size:14px; }
+  #sbar.ok { border-color:var(--ok); color:var(--ok); } #sbar.warn { border-color:var(--warn); color:var(--warn); }
   #err { color:var(--warn); }
   .pad { display:grid; grid-template-columns:repeat(3, 56px); grid-auto-rows:56px; gap:6px; justify-content:center; margin:10px 0; touch-action:none; user-select:none; }
   .pad button { padding:0; font-size:22px; background:var(--card); color:var(--fg); }
@@ -50,7 +56,13 @@
         <option value="yolo11n">YOLO11n (COCO only, faster)</option>
       </select>
     </form>
+    <div class="opts" id="opts">
+      <label><input type="checkbox" id="lk" checked> Look around with the camera</label>
+      <label>for <select id="rot"><option value="1">1 rotation</option><option value="2" selected>2 rotations</option></select> max</label>
+      <button type="button" id="stopsearch" hidden>Stop search</button>
+    </div>
     <div class="chips" id="chips"></div>
+    <div id="sbar" hidden></div>
     <div class="mute" id="note"></div>
   </div>
 
@@ -98,9 +110,12 @@ async function post(url, body) {
 }
 $("f").onsubmit = async e => {
   e.preventDefault();
-  try { await post("/api/find", {text:$("q").value}); $("err").textContent = ""; }
-  catch (x) { $("err").textContent = x.message; }
+  try {
+    const r = await post("/api/find", {text:$("q").value, search:$("lk").checked, rotations:+$("rot").value});
+    $("err").textContent = r.warning || "";
+  } catch (x) { $("err").textContent = x.message; }
 };
+$("stopsearch").onclick = () => post("/api/search/cancel", {}).catch(x => $("err").textContent = x.message);
 $("det").onchange = () => post("/api/detector", {name:$("det").value}).catch(x => $("err").textContent = x.message);
 // ---- PTZ: hold to move, keep-alive while held, always stop on release/blur
 let held = null, keep = null, speed = 0.2;
@@ -165,6 +180,15 @@ async function tick() {
     $("p-cap").textContent = c.connected ? `${c.width}×${c.height} @ ${c.capture_fps} fps` : "disconnected";
     $("p-age").textContent = isFinite(c.frame_age_ms) ? c.frame_age_ms + " ms" : "—";
     $("all").textContent = s.detections.length ? s.detections.map(d => `${d.label} ${d.score.toFixed(2)}`).join(" · ") : "none";
+    const sr = s.search, act = sr && ["checking", "scanning", "verifying"].includes(sr.state);
+    $("opts").hidden = !sr; $("stopsearch").hidden = !act;
+    const bar = $("sbar");
+    bar.hidden = !sr || sr.state === "idle";
+    if (sr) {
+      bar.textContent = act ? `${sr.message}  (${sr.elapsed}s)` : sr.message;
+      bar.className = sr.state === "found" ? "ok" : (["not_found", "error", "cancelled"].includes(sr.state) ? "warn" : "");
+      if (act) b1.textContent = sr.state === "verifying" ? "checking match…" : "searching…";
+    }
     const pz = s.ptz;
     document.querySelectorAll("#ptzcard button").forEach(b => b.disabled = !pz);
     $("ptzs").textContent = !pz ? "PTZ is not enabled on this server (started with --no-ptz or no camera login)."

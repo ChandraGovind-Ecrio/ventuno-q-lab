@@ -5,7 +5,9 @@ Standard library only (ThreadingHTTPServer, MJPEG), so it adds no dependencies.
     GET  /                 UI (web_ui.html)
     GET  /stream.mjpg      annotated live video
     GET  /api/status       JSON: queries, detections, target offset, fps, latency
-    POST /api/find         {"text": "find the mug and chair"}  -> sets queries
+    POST /api/find         {"text": "find the mug", "search": true, "rotations": 2}
+                           -> sets queries; with search=true the camera looks around for it
+    POST /api/search/cancel  stop a running look-around search
     POST /api/detector     {"name": "yolo-world" | "yolo11n"}
     POST /api/ptz          {"action": "move", "pan": -1..1, "tilt": -1..1, "zoom": -1..1}
                            | {"action": "stop"} | {"action": "home"}
@@ -32,6 +34,7 @@ from typing import Optional
 import cv2
 
 from .detectors.base import Detections
+from .search import MotionEstimator, SearchController
 
 log = logging.getLogger(__name__)
 UI_FILE = Path(__file__).with_name("web_ui.html")
@@ -115,7 +118,15 @@ class FinderApp:
         self._thread: Optional[threading.Thread] = None
         self.state = {"detector": detector_name, "queries": [], "unmapped": [], "busy": "starting",
                       "error": "", "detections": [], "target": None, "infer_ms": 0.0,
-                      "infer_fps": 0.0, "idle": False, "frame": [0, 0]}
+                      "infer_fps": 0.0, "idle": False, "frame": [0, 0],
+                      "det_seq": 0, "det_queries": [], "det_t": 0.0}
+        self.search = None
+        if ptz is not None:
+            self.search = SearchController(
+                ptz, self.get_det, MotionEstimator(capture.latest),
+                viewer_alive=lambda: time.monotonic() - self.last_client < IDLE_AFTER_S - 5,
+                frame_ok=lambda: capture.connected and capture.frame_age_s < 3.0,
+                labels_for=self.match_labels)
 
     # -- API used by HTTP handlers -------------------------------------------
     def find(self, text: str) -> list[str]:
@@ -139,11 +150,27 @@ class FinderApp:
             s = dict(self.state)
         s["capture"] = self.cap.stats()
         s["ptz"] = self.ptz.state() if self.ptz else None
+        s["search"] = self.search.status() if self.search else None
+        for k in ("det_seq", "det_queries", "det_t"):
+            s.pop(k, None)
         s["pending_queries"] = list(self._want_queries)
         return s
 
     def touch(self):
         self.last_client = time.monotonic()
+
+    # -- used by the look-around search ---------------------------------------
+    def get_det(self) -> dict:
+        with self._lock:
+            return {k: self.state[k] for k in ("det_seq", "det_queries", "det_t", "detections")}
+
+    def match_labels(self, queries) -> set:
+        """Labels the current detector emits for these queries (e.g. mug -> cup for YOLO11n)."""
+        det = self._detectors.get(self._want_detector)
+        return {det.canonical(q) if det else q for q in queries}
+
+    def start_search(self, queries: list[str], rotations: int):
+        self.search.start(queries, max(1, min(2, int(rotations))))
 
     # -- worker --------------------------------------------------------------
     def start(self):
@@ -199,7 +226,9 @@ class FinderApp:
                 H, W = f.image.shape[:2]
                 target = pick_target(dets, W, H)
                 self.hub.publish(self._render(f.image, dets, target, ms))
-                self._set(busy="", error="", idle=False, detections=dets.to_list(),
+                self._set(det_seq=self.state["det_seq"] + 1, det_queries=list(queries),
+                          det_t=time.monotonic(),
+                          busy="", error="", idle=False, detections=dets.to_list(),
                           unmapped=list(dets.meta.get("unmapped", [])),
                           target=asdict(target) if target else None,
                           infer_ms=round(ms, 1), infer_fps=round(fps, 1), frame=[W, H])
@@ -292,11 +321,24 @@ def make_handler(app: FinderApp):
                     return self._json({"error": "body too large"}, 413)
                 data = json.loads(self.rfile.read(n) or b"{}")
                 if self.path == "/api/find":
-                    return self._json({"queries": app.find(str(data.get("text", "")))})
+                    if app.search:
+                        app.search.cancel("replaced by a new query")
+                    q = app.find(str(data.get("text", "")))
+                    if not data.get("search"):
+                        return self._json({"queries": q, "search": False})
+                    if app.search is None:
+                        return self._json({"queries": q, "search": False, "warning":
+                                           "PTZ is not available, so the camera can't look around"})
+                    app.start_search(q, int(data.get("rotations", 2)))
+                    return self._json({"queries": q, "search": True})
+                if self.path == "/api/search/cancel":
+                    return self._json({"cancelled": bool(app.search and app.search.cancel("stopped by user"))})
                 if self.path == "/api/ptz":
                     if app.ptz is None:
                         return self._json({"error": "PTZ is disabled or not configured"}, 503)
                     act = data.get("action")
+                    if app.search:
+                        app.search.cancel("stopped: manual camera control")
                     if act == "move":
                         app.ptz.move(float(data.get("pan", 0)), float(data.get("tilt", 0)),
                                      float(data.get("zoom", 0)))
@@ -323,4 +365,6 @@ def serve(app: FinderApp, host: str, port: int):
     try:
         srv.serve_forever()
     finally:
+        if app.search:
+            app.search.cancel("server stopping")
         srv.server_close()
