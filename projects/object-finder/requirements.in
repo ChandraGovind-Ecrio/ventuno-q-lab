@@ -3,7 +3,10 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.15.0+cpu          # CPU wheel; the PyPI aarch64 wheel drags in CUDA 13 (GBs)
 torchvision==0.29.2+cpu
-ultralytics==8.4.203       # YOLO11n + YOLO-World (pulls opencv-python incl. FFmpeg)
+ultralytics==8.4.203       # weights/export, CLIP text encoding, torch reference backend (pulls opencv-python incl. FFmpeg)
+onnxruntime==1.31.1       # default inference runtime (3-6x faster than torch on this SoC)
+onnx==1.23.2               # setup-time ONNX export only
+onnxslim==0.1.99
 psutil==7.2.2
 onvif-zeep==0.2.12         # optional: RTSP URI lookup helper
 # CLIP text encoder used by YOLO-World set_classes(); Ultralytics' fork, pinned by commit

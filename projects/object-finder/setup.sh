@@ -78,5 +78,16 @@ SETTINGS.update({
 print("[setup] ultralytics settings:", SETTINGS.file)
 PY
 
+# 6. Derived models: ONNX exports (skipped if present) + default query embeddings
+.venv/bin/python -m object_finder.export_onnx
+.venv/bin/python - <<'PY'
+from object_finder.detectors import make_detector
+from object_finder.cli import DEFAULT_QUERIES, COCO_COMPARE
+d = make_detector("yolo-world")
+for q in (DEFAULT_QUERIES, COCO_COMPARE):
+    d.set_queries(q)
+print("[setup] text embeddings cached for", DEFAULT_QUERIES + COCO_COMPARE)
+PY
+
 du -sh .venv models .cache 2>/dev/null | sed 's/^/[setup] size: /'
 log "done. free disk now: $(df -Pm "$HERE" | awk 'NR==2 {print $4}') MB"
