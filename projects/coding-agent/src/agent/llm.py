@@ -1,0 +1,125 @@
+"""OpenAI-compatible chat client for llama-server (stdlib only, streaming so time-to-first-token is measurable)."""
+from __future__ import annotations
+
+import http.client
+import json
+import time
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
+
+
+class LLMError(Exception):
+    pass
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # raw JSON text as emitted by the model (may be broken)
+
+
+@dataclass
+class Reply:
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    ttft_s: float = 0.0
+    total_s: float = 0.0
+    finish_reason: str = ""
+    timings: dict = field(default_factory=dict)  # llama-server's own prompt/predicted tokens-per-second
+
+
+class LlamaClient:
+    def __init__(self, base_url: str = "http://127.0.0.1:8080", timeout: float = 900.0, temperature: float = 0.2,
+                 max_tokens: int = 4096):
+        u = urlparse(base_url)
+        if u.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise LLMError("refusing non-local server URL: this agent only talks to a local llama-server")
+        self.host, self.port = u.hostname, u.port or 80
+        self.timeout, self.temperature, self.max_tokens = timeout, temperature, max_tokens
+
+    def _conn(self) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+    def health(self) -> bool:
+        try:
+            c = self._conn()
+            c.request("GET", "/health")
+            ok = c.getresponse().status == 200
+            c.close()
+            return ok
+        except OSError:
+            return False
+
+    def context_size(self) -> int | None:
+        try:
+            c = self._conn()
+            c.request("GET", "/props")
+            data = json.loads(c.getresponse().read())
+            c.close()
+            return int(data["default_generation_settings"]["n_ctx"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def chat(self, messages: list[dict], tools: list[dict]) -> Reply:
+        body = {"messages": messages, "tools": tools, "tool_choice": "auto", "stream": True,
+                "stream_options": {"include_usage": True}, "cache_prompt": True,
+                "temperature": self.temperature, "max_tokens": self.max_tokens}
+        t0 = time.monotonic()
+        try:
+            c = self._conn()
+            c.request("POST", "/v1/chat/completions", json.dumps(body), {"Content-Type": "application/json"})
+            resp = c.getresponse()
+            if resp.status != 200:
+                raise LLMError(f"server returned HTTP {resp.status}: {resp.read()[:300].decode('utf-8', 'replace')}")
+            return self._read_stream(resp, t0)
+        except OSError as e:
+            raise LLMError(f"cannot reach llama-server at {self.host}:{self.port}: {e}")
+        finally:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _read_stream(resp, t0: float) -> Reply:
+        r = Reply()
+        calls: dict[int, ToolCall] = {}
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                ev = json.loads(payload)
+            except ValueError:
+                continue
+            if ev.get("error"):
+                raise LLMError(f"server error: {str(ev['error'])[:300]}")
+            if ev.get("usage"):
+                r.prompt_tokens = ev["usage"].get("prompt_tokens", 0)
+                r.completion_tokens = ev["usage"].get("completion_tokens", 0)
+            if ev.get("timings"):
+                r.timings = ev["timings"]
+            for ch in ev.get("choices", []):
+                d = ch.get("delta", {})
+                if (d.get("content") or d.get("tool_calls")) and not r.ttft_s:
+                    r.ttft_s = time.monotonic() - t0
+                r.content += d.get("content") or ""
+                for tc in d.get("tool_calls") or []:
+                    cur = calls.setdefault(tc.get("index", 0), ToolCall("", "", ""))
+                    cur.id = tc.get("id") or cur.id
+                    fn = tc.get("function", {})
+                    cur.name += fn.get("name") or ""
+                    cur.arguments += fn.get("arguments") or ""
+                if ch.get("finish_reason"):
+                    r.finish_reason = ch["finish_reason"]
+        r.total_s = time.monotonic() - t0
+        r.tool_calls = [calls[i] for i in sorted(calls)]
+        for i, tc in enumerate(r.tool_calls):
+            tc.id = tc.id or f"call_{i}"
+        return r

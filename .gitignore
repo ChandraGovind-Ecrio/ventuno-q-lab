@@ -8,3 +8,7 @@ data/
 .env
 __pycache__/
 *.pyc
+
+# coding-agent: agent working folder and transcripts
+projects/coding-agent/workspace/
+projects/coding-agent/logs/
