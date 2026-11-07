@@ -149,9 +149,7 @@ git push -u origin main
 ```
 
 Notes:
-- The commit messages end with a `Co-Authored-By:` line naming the AI assistant that helped write the code.
-  Keep it or remove it as you like; if you rewrite history to change authors or messages, do it **before** the
-  first push (nobody else has the old hashes yet).
+- If you ever rewrite history (authors, messages), do it **before** the first push: nobody else has the old hashes yet.
 - Keep `.env.example` free of real values; it is the file new users copy.
 - `git clone` gives the code only. A fresh checkout needs `cp .env.example .env`, your camera details, and
   `./setup.sh` (see the project README) before anything runs.
