@@ -28,10 +28,14 @@ for t in cc c++; do
   printf '#!/usr/bin/env bash\nexec "%s/python" -m ziglang %s -target aarch64-linux-gnu.2.35 %s "$@"\n' "$PYBIN" "$t" "$CPU_FLAGS" > "$W/$t"
   chmod +x "$W/$t"
 done
+for t in ar ranlib; do   # zig bundles an archiver too
+  printf '#!/usr/bin/env bash\nexec "%s/python" -m ziglang %s "$@"\n' "$PYBIN" "$t" > "$W/$t"; chmod +x "$W/$t"
+done
 export PATH="$PYBIN:$PATH"
+rm -rf "$BUILD"   # never reuse a half-configured tree
 log "configuring (flags: $CPU_FLAGS)"
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER="$W/cc" -DCMAKE_CXX_COMPILER="$W/c++" \
+  -DCMAKE_C_COMPILER="$W/cc" -DCMAKE_CXX_COMPILER="$W/c++" -DCMAKE_AR="$W/ar" -DCMAKE_RANLIB="$W/ranlib" \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
   -DLLAMA_BUILD_SERVER=ON -DGGML_CPU_ALL_VARIANTS=OFF -DBUILD_SHARED_LIBS=OFF
 log "building (this takes a while)"
