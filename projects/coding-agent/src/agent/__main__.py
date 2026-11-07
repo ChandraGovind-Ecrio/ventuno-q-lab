@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workspace", default="./workspace", help="folder the agent may read and change (created if missing)")
     ap.add_argument("--auto", action="store_true", help="do not ask before write/edit/delete")
     ap.add_argument("--base-url", default=f"http://127.0.0.1:{os.environ.get('LLAMA_PORT', '8080')}")
+    ap.add_argument("--model", default="", help="model id to send (needed by the GenieX server, e.g. qualcomm/qwen3-4b-2507:Q4_0)")
     ap.add_argument("--ctx", type=int, default=0, help="context size in tokens (default: ask the server)")
     ap.add_argument("--max-steps", type=int, default=20, help="model calls allowed per prompt")
     ap.add_argument("--logs-dir", default=str(PROJECT / "logs"), help="transcripts go here (keep it outside the workspace)")
@@ -40,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --logs-dir must be outside the workspace", file=sys.stderr)
         return 2
     try:
-        llm = LlamaClient(a.base_url)
+        llm = LlamaClient(a.base_url, model=a.model)
     except LLMError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

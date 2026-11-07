@@ -158,6 +158,16 @@ class Agent:
                          prompt_tokens=reply.prompt_tokens, completion_tokens=reply.completion_tokens,
                          ttft_s=round(reply.ttft_s, 3), total_s=round(reply.total_s, 3),
                          finish=reply.finish_reason, timings=reply.timings, from_text=reply.from_text)
+                if not reply.tool_calls and not reply.content.strip():
+                    # empty reply (seen from the GenieX server on a repeated identical prompt): count it, nudge, retry
+                    stats.retries += 1
+                    bad_streak += 1
+                    self.out("  ! empty reply from the model; retrying")
+                    if bad_streak > self.max_retries:
+                        stats.stop_reason = "too_many_bad_calls"
+                        break
+                    self.messages.append({"role": "user", "content": "Your last reply was empty. Continue the task: call a tool or give the final answer."})
+                    continue
                 if not reply.tool_calls:
                     stats.answer = reply.content
                     self.messages.append({"role": "assistant", "content": reply.content})

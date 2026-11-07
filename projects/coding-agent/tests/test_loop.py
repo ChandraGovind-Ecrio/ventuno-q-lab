@@ -275,3 +275,15 @@ class Logging(AgentCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyReply(AgentCase):
+    def test_empty_reply_is_retried_then_recovers(self):
+        a = self.make([reply(content=""), reply(call("list_dir", {})), reply(content="done")])
+        st = a.run_prompt("x")
+        self.assertEqual((st.stop_reason, st.retries, st.tool_calls), ("done", 1, 1))
+        self.assertIn("empty", [m for m in a.messages if m["role"] == "user"][1]["content"])
+
+    def test_endless_empty_replies_stop(self):
+        st = self.make([reply(content="") for _ in range(10)], max_retries=2).run_prompt("x")
+        self.assertEqual(st.stop_reason, "too_many_bad_calls")

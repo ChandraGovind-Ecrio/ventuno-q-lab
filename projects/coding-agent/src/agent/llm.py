@@ -36,25 +36,29 @@ class Reply:
 
 class LlamaClient:
     def __init__(self, base_url: str = "http://127.0.0.1:8080", timeout: float = 900.0, temperature: float = 0.2,
-                 max_tokens: int = 4096):
+                 max_tokens: int = 4096, model: str = ""):
         u = urlparse(base_url)
         if u.hostname not in ("127.0.0.1", "localhost", "::1"):
             raise LLMError("refusing non-local server URL: this agent only talks to a local llama-server")
         self.host, self.port = u.hostname, u.port or 80
-        self.timeout, self.temperature, self.max_tokens = timeout, temperature, max_tokens
+        self.timeout, self.temperature, self.max_tokens, self.model = timeout, temperature, max_tokens, model
 
     def _conn(self) -> http.client.HTTPConnection:
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
 
     def health(self) -> bool:
-        try:
-            c = self._conn()
-            c.request("GET", "/health")
-            ok = c.getresponse().status == 200
-            c.close()
-            return ok
-        except OSError:
-            return False
+        """llama-server has /health; GenieX's server only has /v1/models."""
+        for path in ("/health", "/v1/models"):
+            try:
+                c = self._conn()
+                c.request("GET", path)
+                ok = c.getresponse().status == 200
+                c.close()
+                if ok:
+                    return True
+            except OSError:
+                return False
+        return False
 
     def context_size(self) -> int | None:
         try:
@@ -70,6 +74,8 @@ class LlamaClient:
         body = {"messages": messages, "tools": tools, "tool_choice": "auto", "stream": True,
                 "stream_options": {"include_usage": True}, "cache_prompt": True,
                 "temperature": self.temperature, "max_tokens": self.max_tokens}
+        if self.model:
+            body["model"] = self.model
         t0 = time.monotonic()
         try:
             c = self._conn()
