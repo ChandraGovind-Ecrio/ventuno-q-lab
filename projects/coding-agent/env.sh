@@ -12,3 +12,6 @@ export ZIG_GLOBAL_CACHE_DIR="$CA_CACHE/zig-global"
 export ZIG_LOCAL_CACHE_DIR="$CA_CACHE/zig-local"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 export PYTHONDONTWRITEBYTECODE=1
+# GenieX (Qualcomm NPU runtime): keep its model cache inside the project; launcher lives in ~/.local/bin
+export GENIEX_DATADIR="$CA_CACHE/geniex-data"
+export PATH="$HOME/.local/bin:$PATH"

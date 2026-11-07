@@ -1,3 +1,6 @@
 # name  url (pinned to a commit)  sha256 (published by Hugging Face)
 Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf  https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/1f629da0c8bed16b9e50cee91c70693650e66c35/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf  1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6
 Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf  https://huggingface.co/bartowski/Qwen2.5-Coder-14B-Instruct-GGUF/resolve/5b379ec4bf71bafecb5f9081ad28b19939128988/Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf  2946d28c9e1bb2bcae6d42e8678863a31775df6f740315c7d7e6d6b6411f5937
+Qwen2.5-Coder-7B-Instruct-Q4_0.gguf  https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/1f629da0c8bed16b9e50cee91c70693650e66c35/Qwen2.5-Coder-7B-Instruct-Q4_0.gguf  01f98a604944c259f33704faa5828bf2be9ada568a6c0d44fc7aef2463c2ec6a
+Qwen2.5-Coder-3B-Instruct-Q4_0.gguf  https://huggingface.co/bartowski/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/7c137640ef0332dfedb229f2504c58d83ed4307a/Qwen2.5-Coder-3B-Instruct-Q4_0.gguf  4a1bb431ec1095cc3c9c9741f1a9473841d9631adabf1839ef690376d4653938
+Qwen3-4B-Instruct-2507-Q4_0.gguf  https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_0.gguf  e0ba675d86ab277c61701c6793659b2ae801d95e3be791464c321e6fbf613be2
