@@ -402,9 +402,11 @@ def cmd_serve(a):
               "Use --host 127.0.0.1 with an SSH tunnel to keep it private.", flush=True)
     import signal
 
-    def _graceful(signum, _frame):        # kill / closing the SSH session must also stop the camera
+    def _graceful(signum, _frame):        # kill / closing the SSH session / Ctrl+C must all stop the camera
         raise KeyboardInterrupt
-    for sg in (signal.SIGTERM, signal.SIGHUP):
+    # SIGINT too: a shell starts background jobs (nohup ./run.sh &) with SIGINT ignored, so the default
+    # Ctrl+C / kill -INT would otherwise do nothing.
+    for sg in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sg, _graceful)
     try:
         serve(app, a.host, a.port, tls_files)
