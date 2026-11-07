@@ -114,9 +114,16 @@ PY
 
 ### 3. Create `.env` (private, never committed)
 
+`./setup.sh` creates `.env` for you (empty, mode 600) the first time it runs. If you skip setup.sh:
+
 ```bash
 cp .env.example .env
 chmod 600 .env
+```
+
+Then open it and fill it in:
+
+```bash
 nano .env
 ```
 

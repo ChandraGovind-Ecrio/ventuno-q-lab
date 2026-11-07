@@ -151,7 +151,7 @@ git push -u origin main
 Notes:
 - If you ever rewrite history (authors, messages), do it **before** the first push: nobody else has the old hashes yet.
 - Keep `.env.example` free of real values; it is the file new users copy.
-- `git clone` gives the code only. A fresh checkout needs `cp .env.example .env`, your camera details, and
+- `git clone` gives the code only. A fresh checkout needs your camera details in `.env` (`./setup.sh` creates it, empty, from `.env.example`) and
   `./setup.sh` (see the project README) before anything runs.
 
 ## Disk

@@ -78,6 +78,12 @@ SETTINGS.update({
 print("[setup] ultralytics settings:", SETTINGS.file)
 PY
 
+# 5b. Camera settings file: created empty from the template, only if missing ------
+if [[ ! -f .env ]]; then
+  cp .env.example .env && chmod 600 .env
+  log "created .env from .env.example -> open it and fill in CAMERA_* before ./run.sh"
+fi
+
 # 6. Derived models: ONNX exports (skipped if present) + default query embeddings
 .venv/bin/python -m object_finder.export_onnx
 .venv/bin/python - <<'PY'
