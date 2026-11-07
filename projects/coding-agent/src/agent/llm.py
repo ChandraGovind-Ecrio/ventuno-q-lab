@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from .textcalls import extract_text_calls
+
 
 class LLMError(Exception):
     pass
@@ -29,6 +31,7 @@ class Reply:
     total_s: float = 0.0
     finish_reason: str = ""
     timings: dict = field(default_factory=dict)  # llama-server's own prompt/predicted tokens-per-second
+    from_text: bool = False  # tool calls were recovered from plain text (model did not use the tool-call format)
 
 
 class LlamaClient:
@@ -74,7 +77,13 @@ class LlamaClient:
             resp = c.getresponse()
             if resp.status != 200:
                 raise LLMError(f"server returned HTTP {resp.status}: {resp.read()[:300].decode('utf-8', 'replace')}")
-            return self._read_stream(resp, t0)
+            reply = self._read_stream(resp, t0)
+            names = {t["function"]["name"] for t in tools}
+            if not reply.tool_calls:
+                reply.content, found = extract_text_calls(reply.content, names)
+                reply.tool_calls = [ToolCall(f"text_{i}", n, a) for i, (n, a) in enumerate(found)]
+                reply.from_text = bool(found)
+            return reply
         except OSError as e:
             raise LLMError(f"cannot reach llama-server at {self.host}:{self.port}: {e}")
         finally:

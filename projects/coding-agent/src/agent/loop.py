@@ -157,7 +157,7 @@ class Agent:
                 self._ev("llm", content=reply.content, tool_calls=[(c.name, c.arguments) for c in reply.tool_calls],
                          prompt_tokens=reply.prompt_tokens, completion_tokens=reply.completion_tokens,
                          ttft_s=round(reply.ttft_s, 3), total_s=round(reply.total_s, 3),
-                         finish=reply.finish_reason, timings=reply.timings)
+                         finish=reply.finish_reason, timings=reply.timings, from_text=reply.from_text)
                 if not reply.tool_calls:
                     stats.answer = reply.content
                     self.messages.append({"role": "assistant", "content": reply.content})
