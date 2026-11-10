@@ -13,7 +13,8 @@ MODEL="${LLAMA_MODEL:-}"
 [[ "$MODEL" = /* ]] || MODEL="$HERE/$MODEL"
 [[ -f "$MODEL" ]] || { echo "model file not found: $MODEL"; exit 1; }
 CTX="${LLAMA_CTX:-16384}"; THREADS="${LLAMA_THREADS:-4}"; PORT="${LLAMA_PORT:-8080}"
+# -lm none = no mmap: weights live in ordinary memory (no page-cache eviction stalls, ~1.8 GB less RAM; see README).
 # Cores 0-3 are the Cortex-A78C "big" cores, 4-7 the A55s. LLAMA_CPUS pins the process (default: big cores).
 CPUS="${LLAMA_CPUS:-0-3}"
 exec taskset -c "$CPUS" "$BIN" -m "$MODEL" --host 127.0.0.1 --port "$PORT" -c "$CTX" -t "$THREADS" \
-  --jinja --cache-reuse 256 --parallel 1 --no-webui "${@}"
+  -lm "${LLAMA_LOAD_MODE:-none}" --jinja --cache-reuse 256 --parallel 1 --no-webui "${@}"

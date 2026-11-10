@@ -36,12 +36,12 @@ class Reply:
 
 class LlamaClient:
     def __init__(self, base_url: str = "http://127.0.0.1:8080", timeout: float = 900.0, temperature: float = 0.2,
-                 max_tokens: int = 4096, model: str = ""):
+                 max_tokens: int = 4096, model: str = "", think: bool = False):
         u = urlparse(base_url)
         if u.hostname not in ("127.0.0.1", "localhost", "::1"):
             raise LLMError("refusing non-local server URL: this agent only talks to a local llama-server")
         self.host, self.port = u.hostname, u.port or 80
-        self.timeout, self.temperature, self.max_tokens, self.model = timeout, temperature, max_tokens, model
+        self.timeout, self.temperature, self.max_tokens, self.model, self.think = timeout, temperature, max_tokens, model, think
 
     def _conn(self) -> http.client.HTTPConnection:
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
@@ -76,6 +76,8 @@ class LlamaClient:
                 "temperature": self.temperature, "max_tokens": self.max_tokens}
         if self.model:
             body["model"] = self.model
+        if not self.think:  # Qwen3.5 etc. reason for ~100 tokens before every tool call; templates without the switch ignore it
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         t0 = time.monotonic()
         try:
             c = self._conn()
