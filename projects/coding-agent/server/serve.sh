@@ -8,8 +8,13 @@ source "$HERE/env.sh"
 [[ -f "$HERE/.env" ]] && set -a && source "$HERE/.env" && set +a
 BIN="$HERE/.cache/llama.cpp/build/bin/llama-server"
 [[ -x "$BIN" ]] || { echo "llama-server not built: run ./setup.sh"; exit 1; }
-MODEL="${LLAMA_MODEL:-}"
-[[ -n "$MODEL" ]] || { echo "set LLAMA_MODEL=models/<file>.gguf (in .env or the environment)"; exit 1; }
+# Shortcut:  ./serve.sh 4b | 9b | 3b  (or set LLAMA_MODEL). Default model: Qwen3.5-9B.
+case "${1:-}" in
+  4b) LLAMA_MODEL="models/Qwen3.5-4B-Q4_0.gguf"; shift ;;
+  9b) LLAMA_MODEL="models/Qwen3.5-9B-Q4_0.gguf"; shift ;;
+  3b) LLAMA_MODEL="models/Qwen2.5-Coder-3B-Instruct-Q4_0.gguf"; shift ;;
+esac
+MODEL="${LLAMA_MODEL:-models/Qwen3.5-9B-Q4_0.gguf}"
 [[ "$MODEL" = /* ]] || MODEL="$HERE/$MODEL"
 [[ -f "$MODEL" ]] || { echo "model file not found: $MODEL"; exit 1; }
 CTX="${LLAMA_CTX:-16384}"; THREADS="${LLAMA_THREADS:-4}"; PORT="${LLAMA_PORT:-8080}"

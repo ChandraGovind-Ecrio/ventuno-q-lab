@@ -1,0 +1,4 @@
+# coding-agent: disk after teardown, 2026-11-10T02:38:49+00:00
+Filesystem       Size  Used Avail Use% Mounted on
+/dev/mmcblk0p71   55G   19G   34G  37% /
+[teardown] free disk: 16474 MB -> 34385 MB (freed 17911 MB)

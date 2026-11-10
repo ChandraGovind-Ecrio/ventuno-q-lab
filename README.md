@@ -10,6 +10,7 @@ table and so one project can be deleted completely before the next one starts.
 | Project | What it is |
 |---|---|
 | [`projects/object-finder/`](projects/object-finder/README.md) | Say or type "find the chair"; a PTZ camera looks around until it sees one. Live RTSP, YOLO-World / YOLO11n detectors, an on-board speech model, a web app, benchmarks. **Start with its README** for the full guide: what it does, how it works, which models run when, how to set it up from a fresh clone, and how to start and stop it. |
+| [`projects/coding-agent/`](projects/coding-agent/README.md) | A terminal coding agent on a local LLM (llama.cpp, Qwen3.5 9B/4B), fully offline on the CPU: reads, writes, edits and deletes files in a confined workspace via tool calls. Runs on the board or from a Mac over an SSH tunnel. Setup, models, safety design, measured results and limits are in its README. |
 
 ## Repository layout
 

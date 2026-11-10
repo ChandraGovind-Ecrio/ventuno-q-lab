@@ -1,0 +1,7 @@
+# coding-agent: disk after clean rebuild (teardown --yes, then setup.sh), 2026-11-10T02:57:41+00:00
+Filesystem       Size  Used Avail Use% Mounted on
+/dev/mmcblk0p71   55G   33G   21G  62% /
+499M	.venv
+12G	models
+1.5G	.cache
+setup.sh elapsed: 929 s (llama.cpp build + 4 model downloads)

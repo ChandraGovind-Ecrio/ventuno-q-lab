@@ -1,0 +1,6 @@
+# coding-agent: disk while installed (before teardown), 2026-11-10T02:38:43+00:00
+Filesystem       Size  Used Avail Use% Mounted on
+/dev/mmcblk0p71   55G   37G   17G  70% /
+499M	.venv
+12G	models
+5.7G	.cache
