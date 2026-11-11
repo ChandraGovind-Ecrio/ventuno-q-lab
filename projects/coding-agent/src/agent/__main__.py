@@ -55,7 +55,9 @@ def ask_yes_no(preview: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="agent", description="Local coding agent (talks to a llama-server on 127.0.0.1).")
     ap.add_argument("--workspace", default="./workspace", help="folder the agent may read and change (created if missing)")
-    ap.add_argument("--auto", action="store_true", help="do not ask before write/edit/delete")
+    ap.add_argument("--auto", action="store_true", help="start in auto mode: do not ask before write/edit/delete")
+    ap.add_argument("--plan", action="store_true", help="start in plan mode (read-only)")
+    ap.add_argument("--plain", action="store_true", help="plain line-by-line REPL instead of the full-screen-style UI")
     ap.add_argument("--base-url", default=f"http://127.0.0.1:{os.environ.get('LLAMA_PORT', '8080')}")
     ap.add_argument("--model", default="", help="model id to send (needed by the GenieX server, e.g. qualcomm/qwen3-4b-2507:Q4_0)")
     ap.add_argument("--ctx", type=int, default=0, help="context size in tokens (default: ask the server)")
@@ -79,6 +81,13 @@ def main(argv: list[str] | None = None) -> int:
     ctx = a.ctx or llm.context_size() or 8192
     tr = Transcript(logs, str(ws.root))
     agent = Agent(llm, ws, tr, confirm=None if a.auto else ask_yes_no, ctx_size=ctx, max_steps=a.max_steps)
+    from . import ui
+    if not a.plain and ui.usable():
+        try:
+            return ui.App(agent, llm, str(ws.root), ctx, str(tr.path),
+                          mode="plan" if a.plan else "auto" if a.auto else "ask").loop()
+        finally:
+            tr.close()
     print(f"workspace: {ws.root}\ncontext: {ctx} tokens | confirmation: {'off (--auto)' if a.auto else 'on'} | log: {tr.path}")
     print("type a request; 'exit' or Ctrl-D quits.")
     try:

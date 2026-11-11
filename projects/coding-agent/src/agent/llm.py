@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
@@ -42,6 +43,7 @@ class LlamaClient:
             raise LLMError("refusing non-local server URL: this agent only talks to a local llama-server")
         self.host, self.port = u.hostname, u.port or 80
         self.timeout, self.temperature, self.max_tokens, self.model, self.think = timeout, temperature, max_tokens, model, think
+        self.on_progress = None  # optional callback, see _read_stream
 
     def _conn(self) -> http.client.HTTPConnection:
         return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
@@ -59,6 +61,17 @@ class LlamaClient:
             except OSError:
                 return False
         return False
+
+    def model_name(self) -> str:
+        """File name of the loaded model (from /v1/models), or "" if the server does not say."""
+        try:
+            c = self._conn()
+            c.request("GET", "/v1/models")
+            data = json.loads(c.getresponse().read())
+            c.close()
+            return os.path.basename(data["data"][0]["id"])
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return ""
 
     def context_size(self) -> int | None:
         try:
@@ -85,7 +98,7 @@ class LlamaClient:
             resp = c.getresponse()
             if resp.status != 200:
                 raise LLMError(f"server returned HTTP {resp.status}: {resp.read()[:300].decode('utf-8', 'replace')}")
-            reply = self._read_stream(resp, t0)
+            reply = self._read_stream(resp, t0, self.on_progress)
             names = {t["function"]["name"] for t in tools}
             if not reply.tool_calls:
                 reply.content, found = extract_text_calls(reply.content, names)
@@ -101,8 +114,10 @@ class LlamaClient:
                 pass
 
     @staticmethod
-    def _read_stream(resp, t0: float) -> Reply:
+    def _read_stream(resp, t0: float, on_progress=None) -> Reply:
+        """on_progress(chunks_received, tool_name_so_far) is called for every streamed piece (a UI shows it)."""
         r = Reply()
+        n = 0
         calls: dict[int, ToolCall] = {}
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -133,6 +148,9 @@ class LlamaClient:
                     fn = tc.get("function", {})
                     cur.name += fn.get("name") or ""
                     cur.arguments += fn.get("arguments") or ""
+                if on_progress and (d.get("content") or d.get("tool_calls")):
+                    n += 1
+                    on_progress(n, next((c.name for c in calls.values() if c.name), ""))
                 if ch.get("finish_reason"):
                     r.finish_reason = ch["finish_reason"]
         r.total_s = time.monotonic() - t0

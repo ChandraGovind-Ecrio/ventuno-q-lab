@@ -35,8 +35,12 @@ class Agent:
     def __init__(self, llm: LlamaClient, ws: Workspace, transcript: Transcript | None = None,
                  confirm: Callable[[str], bool] | None = None, out: Callable[[str], None] = print,
                  max_steps: int = 20, max_retries: int = 3, repeat_limit: int = 3, ctx_size: int = 8192,
-                 max_tool_chars: int = 8000):
+                 max_tool_chars: int = 8000, on_status: Callable[..., None] | None = None,
+                 on_tool: Callable[[str, str, str, bool], None] | None = None):
+        # confirm(preview) -> True to apply; False, or a string of feedback for the model, to decline.
+        # on_status(kind, name, args) and on_tool(name, raw_args, result, is_error) feed a UI (optional).
         self.llm, self.ws, self.log, self.confirm, self.out = llm, ws, transcript, confirm, out
+        self.on_status, self.on_tool = on_status, on_tool
         self.max_steps, self.max_retries, self.repeat_limit = max_steps, max_retries, repeat_limit
         self.ctx_size, self.max_tool_chars = ctx_size, max_tool_chars
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -123,8 +127,13 @@ class Agent:
         stats.tool_calls += 1
         try:
             if tool.mutating and self.confirm is not None:
-                if not self.confirm(T.preview(self.ws, name, args)):
+                ok = self.confirm(T.preview(self.ws, name, args))
+                if ok is not True:
+                    if isinstance(ok, str) and ok.strip():
+                        return f"ERROR: the user declined this action and said: {ok.strip()}", False, False
                     return "ERROR: the user declined this action. Do not retry it; ask what they want instead.", False, False
+            if self.on_status:
+                self.on_status("tool", name, args)
             return self._truncate(tool.fn(self.ws, **args)), False, False
         except ToolError as e:
             return f"ERROR: {e}", True, False
@@ -148,6 +157,8 @@ class Agent:
                     break
                 stats.steps += 1
                 chars = self._chars()
+                if self.on_status:
+                    self.on_status("model", "", {})
                 reply: Reply = self.llm.chat(self.messages, self.tool_specs)
                 if reply.prompt_tokens and chars:
                     self._tok_per_char = reply.prompt_tokens / chars
@@ -189,7 +200,10 @@ class Agent:
                         bad_streak = 0
                     self.messages.append({"role": "tool", "tool_call_id": c.id, "content": result})
                     first = result.splitlines()[0] if result else ""
-                    self.out(f"  [{c.name}] {self._short(c.arguments)} -> {first[:100]}")
+                    if self.on_tool:
+                        self.on_tool(c.name, c.arguments, result, is_err)
+                    else:
+                        self.out(f"  [{c.name}] {self._short(c.arguments)} -> {first[:100]}")
                     self._ev("tool_call", name=c.name, arguments=c.arguments, error=is_err, result=result)
                     if stop_now:
                         stats.stop_reason, stop = "repeated_call", True
