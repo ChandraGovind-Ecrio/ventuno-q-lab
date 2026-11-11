@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import select
 import sys
 from pathlib import Path
 
@@ -12,6 +13,33 @@ from .loop import Agent
 from .sandbox import Workspace
 
 PROJECT = Path(__file__).resolve().parents[2]
+
+
+def _stdin_ready(timeout: float = 0.2) -> bool:
+    try:
+        return bool(select.select([sys.stdin], [], [], timeout)[0])
+    except (OSError, ValueError):
+        return False
+
+
+def _read_raw() -> str:
+    return os.read(sys.stdin.fileno(), 1 << 20).decode("utf-8", "replace")
+
+
+def read_prompt(first_line: str, ready=_stdin_ready, read_raw=_read_raw) -> tuple[str, int]:
+    """Join a pasted multi-line prompt into one request.
+
+    input() returns one line at a time, so pasting several lines would otherwise start one agent run per line.
+    Lines that arrive right behind the first one (a paste) are appended. Returns (text, number_of_lines).
+    """
+    lines = [first_line]
+    while ready():
+        chunk = read_raw()
+        if not chunk:
+            break
+        lines += chunk.splitlines()
+    text = "\n".join(lines).strip()
+    return text, len([l for l in lines if l.strip()])
 
 
 def ask_yes_no(preview: str) -> bool:
@@ -56,7 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             try:
-                text = input("\n> ").strip()
+                text, n_lines = read_prompt(input("\n> "))
+                if n_lines > 1:
+                    print(f"  (pasted {n_lines} lines: treated as one request)")
             except EOFError:
                 print()
                 break
