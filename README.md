@@ -1,7 +1,7 @@
 # ventuno-q-lab
 
 Hands-on experiments on an **Arduino VENTUNO Q** (Qualcomm Dragonwing IQ8, 8 cores, 16 GB, aarch64 Linux),
-run on the **CPU only** (no NPU, GPU, Docker or sudo). Each experiment is a self-contained *project* with the
+run on the **CPU** (no GPU, Docker or sudo; the NPU was tested in coding-agent but is not used). Each experiment is a self-contained *project* with the
 same conventions, plus a shared measurement harness, so results from different projects can be compared in one
 table and so one project can be deleted completely before the next one starts.
 
@@ -10,7 +10,7 @@ table and so one project can be deleted completely before the next one starts.
 | Project | What it is |
 |---|---|
 | [`projects/object-finder/`](projects/object-finder/README.md) | Say or type "find the chair"; a PTZ camera looks around until it sees one. Live RTSP, YOLO-World / YOLO11n detectors, an on-board speech model, a web app, benchmarks. **Start with its README** for the full guide: what it does, how it works, which models run when, how to set it up from a fresh clone, and how to start and stop it. |
-| [`projects/coding-agent/`](projects/coding-agent/README.md) | A terminal coding agent on a local LLM (llama.cpp, Qwen3.5 9B/4B), fully offline on the CPU: reads, writes, edits and deletes files in a confined workspace via tool calls. Runs on the board or from a Mac over an SSH tunnel. Setup, models, safety design, measured results and limits are in its README. |
+| [`projects/coding-agent/`](projects/coding-agent/README.md) | A terminal coding agent on a local LLM (llama.cpp, Qwen3.5 9B/4B), fully offline on the CPU: reads, writes, edits and deletes files in a confined workspace via tool calls. Use it from a Mac with one command (`agent-here`) and a Claude Code-style terminal UI. **Status: proof of concept done (it built a 3-file company landing page in ~25 min), environment torn down.** Conclusion: works, but too slow on this CPU for a coding agent, and the NPU's ~3k-token context is too small for one; see its README for results, NPU findings and better-suited tasks. |
 
 ## Repository layout
 
@@ -158,5 +158,6 @@ Notes:
 ## Disk
 
 The VENTUNO Q's disk is shared with everything else on it. Each project reports its footprint in its README.
-Object-finder needs about 2.9 GB while installed and returns it all with `./teardown.sh --yes`. `docs/disk-*.txt`
+Object-finder needs about 2.9 GB while installed and returns it all with `./teardown.sh --yes`; coding-agent needs
+about 14 GB (models 12 GB) and is currently torn down. `docs/disk-*.txt`
 records the before/after numbers.

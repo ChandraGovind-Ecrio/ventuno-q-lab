@@ -8,6 +8,36 @@ calls. Everything runs on the **CPU**; no cloud API, no NPU, no MCU, no App Lab.
 It is Claude-Code-like in spirit, not in strength: it is a 4-9 billion parameter model on a 4-core CPU. Expect minutes,
 not seconds, per multi-file task (see [Measured results](#measured-results)).
 
+## Status and conclusion (2026-11-11)
+
+**Proof of concept: done and torn down.** The environment was removed with `./teardown.sh --yes` on 2026-11-11 to free
+the board (13.6 GB); `./setup.sh` rebuilds everything (~15 min plus downloads, proven by a clean rebuild).
+
+What worked:
+
+* A local model on the board's CPU drove real file-editing tool calls reliably: Qwen3.5-9B built a 3-file, responsive,
+  red-and-white company landing page (Ecrio test page) **in about 25 minutes**, used from a Mac through `agent-here`,
+  with the files written on the Mac. The result looked reasonable for a model this size.
+* The safety design held up: confinement, a diff and approval before every change, trash for overwrites and deletes,
+  retry and loop limits.
+* The Mac workflow became one install line and one command (`agent-here` in any folder), with a terminal UI in the
+  style of the Claude Code CLI (Shift+Tab for ask / auto / plan modes, approval menu, progress spinner).
+
+What did not:
+
+* **Speed.** Reading the prompt runs at only ~15-30 tokens/s on the CPU, and an agent re-reads a growing conversation
+  plus file contents at every step. Multi-file tasks take 5-25 minutes. That makes a coding agent a poor fit for this
+  hardware: usable as a demo, too slow for everyday work.
+* **The NPU does not rescue it** (details under [Findings](#findings-that-shaped-the-design)): it reads prompts ~11x
+  faster (~500 tokens/s), but only small models load, with a context of ~3k tokens at most, too little for an agent's
+  instructions, tool definitions and files. It was also unstable (crashes on partial offload, empty replies, one board
+  reboot with unproven cause).
+
+If this hardware is used again for language models, tasks with **short context and one reply** suit it better, and
+are where the NPU would pay off: one-shot generation (a function, a commit message from a diff), summarising or
+classifying short text (logs, sensor events, tickets), short-turn chat, or describing what a camera sees next to the
+vision models of [`object-finder`](../object-finder/README.md). None of these were built or measured.
+
 ## Contents
 
 1. [How it works](#how-it-works)
@@ -220,11 +250,10 @@ Integration test (real agent, real server, create then edit `hello.txt`): passes
 
 ## Not verified / known limits
 
-* `agent-here` and the installer were tested on the board with a stand-in for `ssh` (the board cannot SSH to itself):
-  install into a scratch home, host fallback, `--status`, home-folder refusal, port forwarding, a UI session through
-  the forwarded port, and closing the connection. **Not tested: real `ssh` and the Mac itself** (macOS bash 3.2,
-  Python 3.9, Terminal key codes); the starting-the-server path was not exercised (the server was already running).
-* The UI was tested in a pseudo-terminal on the board (100x30) with one real request; not in Terminal.app or iTerm.
+* `agent-here` and the UI were used by the user on a Mac (real `ssh`) to build the Ecrio test page: install line,
+  connection, approvals and the finished site worked. On the board they were also tested with a stand-in for `ssh`
+  (host fallback, `--status`, home-folder refusal, port forwarding, closing the connection) and in a pseudo-terminal.
+  Not specifically checked: the path where `agent-here` starts a stopped server, and every key in every Mac terminal.
 * Model comparison is two tasks, one run each; differences between Qwen3.5-4B and 9B may be partly noise.
 * Generated websites were judged by reading the code, never opened in a browser.
 * No shell tool: the agent cannot run tests, linters or a dev server (opt-in flag with per-command confirmation is a
@@ -237,8 +266,10 @@ Integration test (real agent, real server, create then edit `hello.txt`): passes
 
 Stop the server with Ctrl-C in its terminal (or `pkill -x llama-server`). Free the heavy files with
 `./teardown.sh --yes` (removes `.venv models .cache` only; never source, `results/`, `logs/`, `workspace/`, `.env`).
-Disk is recorded in `docs/disk-coding-agent-*.txt`: installed ~17.9 GB freed by teardown (venv 0.5 GB, models 12 GB,
-`.cache` incl. the llama.cpp build and the optional GenieX install).
+Disk is recorded in `docs/disk-coding-agent-*.txt`. Final teardown on 2026-11-11 (`docs/disk-coding-agent-wrapup.txt`):
+venv 0.5 GB + models 12 GB + `.cache` 1.5 GB (llama.cpp source and build, pip and zig caches) = **13.6 GB freed**, free disk
+20 GB -> 33 GB. Session transcripts (`logs/`) and the GenieX leftovers were deleted at the same time. Not undone: the apt
+packages installed for the NPU test (`libatomic1 qcom-adreno-cl1 sox`; remove with `sudo apt remove` if unwanted).
 
 ### Clean rebuild proof
 
@@ -269,7 +300,7 @@ The llama.cpp configure step prints a harmless warning about downloading the opt
 
 ```
 src/agent/         the agent (stdlib only)      server/    build_llama.sh, serve.sh, pinned llama.cpp tag + source sha256
-tests/             80 unit + mock-LLM tests, 1 integration test (needs a running server; skips itself otherwise)
+tests/             97 unit + mock-LLM tests, 1 integration test (needs a running server; skips itself otherwise)
 scripts/           bench.py (KPI benchmark), run_task.py, task_*.txt, compare_edit.sh,
                    installer.sh + agent-here (use from another computer)
 models.txt         name  url (pinned revision)  sha256       requirements.in / .txt   pinned build tools (cmake, ninja, ziglang, psutil)

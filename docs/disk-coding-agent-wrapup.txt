@@ -1,0 +1,14 @@
+# coding-agent wrap-up (full teardown + leftovers), 2026-11-11T22:32:34+00:00
+## before
+Filesystem       Size  Used Avail Use% Mounted on
+/dev/mmcblk0p71   55G   33G   20G  63% /
+499M	projects/coding-agent/.venv
+12G	projects/coding-agent/models
+1.5G	projects/coding-agent/.cache
+[teardown] removing .venv (499M)
+[teardown] removing models (12G)
+[teardown] removing .cache (1.5G)
+[teardown] free disk: 20041 MB -> 33646 MB (freed 13605 MB)
+## after (also removed: coding-agent logs/, ~/.cache/geniex, __pycache__ folders)
+Filesystem       Size  Used Avail Use% Mounted on
+/dev/mmcblk0p71   55G   20G   33G  38% /
