@@ -14,7 +14,7 @@ not seconds, per multi-file task (see [Measured results](#measured-results)).
 2. [Models used and when](#models-used-and-when)
 3. [Setup from a fresh clone](#setup-from-a-fresh-clone)
 4. [Run on the board](#run-on-the-board)
-5. [Run from your Mac (files on the Mac, compute on the board)](#run-from-your-mac)
+5. [Use it from another computer: `agent-here`](#use-it-from-another-computer-mac-or-linux-agent-here)
 6. [Safety and robustness](#safety-and-robustness)
 7. [Measured results](#measured-results)
 8. [Findings that shaped the design](#findings-that-shaped-the-design)
@@ -40,7 +40,8 @@ not seconds, per multi-file task (see [Measured results](#measured-results)).
   `--cache-reuse 256`, `--parallel 1`, `-lm none` (see findings), pinned to **cores 0-3 (the four Cortex-A78C)** with 4 threads.
 * **Agent** (`src/agent/`, standard library only): `loop.py` is the model -> validate -> (confirm) -> tool -> feed back loop;
   `tools.py` the six tools; `sandbox.py` path confinement and trash; `validate.py` argument schemas; `llm.py` the
-  streaming chat client; `textcalls.py` recovers tool calls a model wrote as plain text; `log.py` the transcript.
+  streaming chat client; `textcalls.py` recovers tool calls a model wrote as plain text; `log.py` the transcript;
+  `ui.py` the terminal UI (modes, approval menu, spinner, paste chips); `__main__.py` picks the UI or the plain REPL.
 * **Tools**: `list_dir`, `read_file`, `write_file`, `edit_file` (exact string replacement, must match exactly once),
   `delete_file`, `search_text`. There is **no shell tool** in v1 (so it cannot run tests or a dev server).
 
@@ -80,33 +81,87 @@ Verified by a clean rebuild: see [Clean rebuild proof](#clean-rebuild-proof).
 ./run.sh --workspace ./workspace --auto   # skip the questions
 ```
 
-The REPL is plain: type a request, the agent works and prints every tool call with a one-line result, then waits for
-the next one. `exit` or Ctrl-D quits. The first request of a session is the slowest (the system prompt and tool
-definitions, ~1.2k tokens, are read once at ~15-30 tokens/s; later turns reuse the prompt cache).
-Transcripts (prompts, tool calls, results, token counts, timings, retries, and per prompt tool calls / retries / wall
-time) go to `logs/session-*.jsonl`, outside the workspace.
+In a terminal the agent opens an interactive UI modelled on the Claude Code CLI (`--plain`, or piped input, gives
+the old line-by-line REPL):
 
-## Run from your Mac
-
-Goal: the request goes to the board, the code lands in a folder **on your Mac**. Only model requests travel; the tools
-run on the Mac against your local folder. The server stays bound to the board's loopback and is reached through an SSH
-tunnel, so nothing is exposed on your network.
-
-```bash
-# board:   ./serve.sh                       (leave running)
-# Mac:     clone the repo (or copy projects/coding-agent/src/agent and scripts/), then
-scripts/mac_connect.sh arduino@<board-address> ~/code/my-project          # add --auto to skip confirmations
+```
+╭──────────────────────────────────────────────────────────╮
+│ ✻ Board coding agent  (local model, files stay here)     │
+│   model     Qwen3.5-9B-Q4_0.gguf  ·  context 16384 tokens │
+│   folder    ~/code/ecrio-poc                              │
+╰──────────────────────────────────────────────────────────╯
+> Create hi.txt containing exactly: …
+╭─ write hi.txt (new file, 20 chars)
+│ +hello from the board
+╰─
+⏺ Write(hi.txt)
+  ⎿  created hi.txt (20 chars)
+⏺ I created hi.txt containing exactly "hello from the board".
+  ✻ 20s · 1 tool call · 57 tokens out
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+  ⏵⏵ auto-accept changes (shift+tab to cycle)     context 5% · /help
 ```
 
-Needs only `python3` on the Mac. **This path has not been tested end to end** (see limits); the agent itself only
-needs `http://127.0.0.1:8080` to answer, which is what the tunnel provides. With VS Code Remote-SSH you can also just
-run `./run.sh` in the board's integrated terminal and watch the files appear in the Explorer.
+* **Modes, switched with Shift+Tab** at any time (or `/ask`, `/auto`, `/plan`; start with `--auto` or `--plan`):
+  **ask** shows the diff of every write/edit/delete and asks; **auto** applies changes without asking;
+  **plan** is read-only: the agent may read files but changes are refused, and it answers with a plan.
+* **Approval menu**: `1` yes, `2` yes and switch to auto mode, `3` no and type what to do instead (that text goes back
+  to the model). `y`/`n`, arrows + Enter and Esc work too.
+* **While it works** a spinner shows what it is doing (`Thinking`, `Preparing Write`, `Write index.html`), the elapsed
+  time and the tokens streamed so far. Ctrl+C interrupts the request (its work is rolled back from the conversation;
+  files already written stay).
+* **Input**: pasted multi-line text becomes one `[Pasted text #1 +12 lines]` chip and is sent as one request; `\` then
+  Enter adds a line; ↑/↓ history; Esc clears; Ctrl+D or Ctrl+C twice quits. `/help`, `/status` (context use), `/clear`
+  (forget the conversation), `/exit`.
+
+The first request of a session is the slowest (the system prompt and tool definitions, ~1.2k tokens, are read once at
+~15-30 tokens/s; later turns reuse the prompt cache). Transcripts (prompts, tool calls, results, token counts, timings,
+retries, and per prompt tool calls / retries / wall time) go to `logs/session-*.jsonl`, outside the workspace.
+
+## Use it from another computer (Mac or Linux): `agent-here`
+
+The model runs on the board; the agent and your files stay on your computer. Only model requests travel, through SSH,
+and the board's server stays bound to its loopback, so nothing is exposed on your network.
+
+**Install, once** (one line on the Mac; needs `python3`, which macOS offers to install via `xcode-select --install`):
+
+```bash
+ssh arduino@<board-address> CV-Project/ventuno-q-lab/projects/coding-agent/scripts/installer.sh | bash
+```
+
+The board prints an install script (`scripts/installer.sh`) that carries the agent source and the launcher, and
+remembers the address you used plus `<hostname>.local` as a fallback. It installs `~/.local/bin/agent-here` and
+`~/.local/share/board-agent/` (source, config, transcripts in `logs/`), and adds `~/.local/bin` to `PATH` in
+`~/.zshrc` (or `~/.bashrc`) if needed: open a new terminal afterwards. Nothing is installed on the board.
+
+**Use**:
+
+```bash
+cd ~/code/my-project && agent-here         # this folder is the workspace
+agent-here --auto                          # start in auto mode (any agent flag passes through)
+agent-here --start 4b                      # if the server is down, start the fast model instead of the 9B
+agent-here --status | --stop-server | --update
+```
+
+`agent-here` tries the saved addresses, opens **one** SSH connection (so a password is asked at most once; with
+`ssh-copy-id arduino@<board-address>` never), checks the model server and offers to start it if it is not running
+(`./serve.sh` on the board, waiting while the model loads), forwards a free local port (18080-18099) through that same
+connection, runs the agent on the current folder, and closes the connection when you quit. The model server keeps
+running for the next session. It refuses to run in `/` or your home folder (too much for an agent to be able to change).
+`--update` (or re-running the install line) copies the board's current source again. Edit
+`~/.local/share/board-agent/config` if the board's address changes, or pass `--board <address>`.
+
+With VS Code Remote-SSH you can also just run `./run.sh` in the board's integrated terminal and watch the files
+appear in the Explorer.
 
 ## Safety and robustness
 
 * **Workspace confinement**: every path is resolved with `realpath` inside the workspace. `../` escapes, absolute paths
   outside, sibling-prefix tricks (`/ws-evil`) and symlinks pointing out are rejected (tests for each).
-* **Confirmation**: write/edit/delete show a short diff or summary and ask y/n; read-only tools never ask; `--auto` skips.
+* **Confirmation**: in ask mode write/edit/delete show a short diff or summary and ask; read-only tools never ask; auto
+  mode skips the question; plan mode refuses every change.
 * **Recoverability**: deletes, overwrites and edits first move/copy the old file to
   `workspace/.agent-trash/<timestamp>/<path>`; the model cannot touch that folder.
 * **Malformed tool calls**: unknown tool, broken JSON, wrong argument names/types are answered with a clear error and
@@ -165,7 +220,11 @@ Integration test (real agent, real server, create then edit `hello.txt`): passes
 
 ## Not verified / known limits
 
-* The Mac / SSH-tunnel path (`scripts/mac_connect.sh`) is untested; SSH from the board to itself was not possible.
+* `agent-here` and the installer were tested on the board with a stand-in for `ssh` (the board cannot SSH to itself):
+  install into a scratch home, host fallback, `--status`, home-folder refusal, port forwarding, a UI session through
+  the forwarded port, and closing the connection. **Not tested: real `ssh` and the Mac itself** (macOS bash 3.2,
+  Python 3.9, Terminal key codes); the starting-the-server path was not exercised (the server was already running).
+* The UI was tested in a pseudo-terminal on the board (100x30) with one real request; not in Terminal.app or iTerm.
 * Model comparison is two tasks, one run each; differences between Qwen3.5-4B and 9B may be partly noise.
 * Generated websites were judged by reading the code, never opened in a browser.
 * No shell tool: the agent cannot run tests, linters or a dev server (opt-in flag with per-command confirmation is a
@@ -202,13 +261,17 @@ The llama.cpp configure step prints a harmless warning about downloading the opt
 | `Model loading failed` from a GenieX server | do not retry repeatedly; the NPU path is unsupported here |
 | Agent stops with "step limit" / "repeated call" | the model looped; rephrase the request smaller |
 | `setup.sh: not enough free disk` | free space or `MIN_FREE_MB=6000 ./setup.sh` (downloads still need ~12 GB) |
+| `agent-here: cannot reach the board` | board off or on another network; `agent-here --board <address>` or fix `~/.local/share/board-agent/config` |
+| `agent-here: command not found` after install | open a new terminal (PATH was added to `~/.zshrc`), or run `~/.local/bin/agent-here` |
+| Shift+Tab does nothing / odd characters in the input | the terminal sends other key codes: use `/ask` `/auto` `/plan`, or `--plain` for the line REPL |
 
 ## Layout
 
 ```
 src/agent/         the agent (stdlib only)      server/    build_llama.sh, serve.sh, pinned llama.cpp tag + source sha256
 tests/             80 unit + mock-LLM tests, 1 integration test (needs a running server; skips itself otherwise)
-scripts/           bench.py (KPI benchmark), run_task.py, task_*.txt, compare_edit.sh, mac_connect.sh
+scripts/           bench.py (KPI benchmark), run_task.py, task_*.txt, compare_edit.sh,
+                   installer.sh + agent-here (use from another computer)
 models.txt         name  url (pinned revision)  sha256       requirements.in / .txt   pinned build tools (cmake, ninja, ziglang, psutil)
 setup.sh teardown.sh run.sh serve.sh env.sh .env.example     workspace/  logs/   (gitignored)
 ```

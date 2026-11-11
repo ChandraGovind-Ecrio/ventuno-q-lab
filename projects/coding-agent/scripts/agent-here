@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# agent-here: run the coding agent on the CURRENT FOLDER, with the model running on the VENTUNO Q board.
+#
+#   cd ~/code/my-site && agent-here            the folder you are in becomes the agent's workspace
+#   agent-here --auto                          any agent flag is passed through (--auto: no y/n before changes)
+#   agent-here --start 4b                      if the model server is not running, start the fast 4B model
+#   agent-here --status | --stop-server | --update | --help
+#
+# What it does: finds the board (addresses from the installer's config), opens ONE ssh connection (so you type
+# the board password at most once), checks that the model server is up (offers to start it if not), forwards a
+# local port to it through that connection, runs the agent, and closes the connection when you quit.
+# The model server stays bound to 127.0.0.1 on the board: nothing is exposed on the network.
+# Installed by scripts/installer.sh (see the coding-agent README, "Use it from another computer").
+set -euo pipefail
+
+DEST="${BOARD_AGENT_HOME:-$HOME/.local/share/board-agent}"
+[ -f "$DEST/config" ] || { echo "agent-here: not installed ($DEST/config missing). Re-run the install line from the README."; exit 1; }
+# shellcheck disable=SC1091
+. "$DEST/config"
+SSH="${BOARD_AGENT_SSH:-ssh}"            # overridable for tests
+PY="${BOARD_AGENT_PYTHON:-python3}"
+START_MODEL="9b"; ACTION="run"; AGENT_ARGS=()
+
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --start) START_MODEL="${2:?--start needs 9b or 4b}"; shift 2 ;;
+    --board) BOARD_HOSTS="${2:?--board needs an address}"; shift 2 ;;
+    --status) ACTION=status; shift ;;
+    --stop-server) ACTION=stop; shift ;;
+    --update) ACTION=update; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --workspace) echo "agent-here: the workspace is the folder you run it in (cd there first)"; exit 2 ;;
+    *) AGENT_ARGS+=("$1"); shift ;;
+  esac
+done
+
+WS="$(pwd -P)"
+if [ "$ACTION" = run ]; then
+  case "$WS" in
+    /|"$HOME"|/Users|/home)
+      printf 'agent-here: %s would let the agent change everything below it.\nRun it inside a project folder instead.\n' "$WS"; exit 2 ;;
+  esac
+fi
+
+SOCK="/tmp/board-agent-$(id -u)-$$.sock"   # short path: macOS limits unix socket paths to 104 chars
+HOST=""
+cleanup() {
+  if [ -n "$HOST" ] && [ -e "$SOCK" ]; then "$SSH" -S "$SOCK" -O exit "$BOARD_USER@$HOST" >/dev/null 2>&1 || true; fi
+  rm -f "$SOCK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# 1. Find the board and open one shared ssh connection (password asked here, once, if you use passwords).
+for h in $BOARD_HOSTS; do
+  echo "· connecting to $BOARD_USER@$h ..."
+  if "$SSH" -f -N -M -S "$SOCK" -o ControlPersist=no -o ConnectTimeout=5 -o ServerAliveInterval=30 \
+       "$BOARD_USER@$h" 2>/dev/null; then HOST="$h"; break; fi
+done
+[ -n "$HOST" ] || { echo "agent-here: cannot reach the board at: $BOARD_HOSTS"
+                    echo "  Is it on and on this network? Try: agent-here --board <address>"; exit 1; }
+remote() { "$SSH" -S "$SOCK" "$BOARD_USER@$HOST" "$@"; }
+
+# HTTP status of the model server on the board: 200 ready, 503 loading, 000 not running.
+server_code() { remote "curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:$BOARD_PORT/health" 2>/dev/null || echo 000; }
+server_model() { remote "curl -s -m 3 http://127.0.0.1:$BOARD_PORT/v1/models" 2>/dev/null \
+                   | "$PY" -c 'import json,sys,os; print(os.path.basename(json.load(sys.stdin)["data"][0]["id"]))' 2>/dev/null || echo "?"; }
+
+case "$ACTION" in
+  update)
+    remote "$BOARD_PROJECT/scripts/installer.sh" | bash; exit $? ;;
+  status)
+    c="$(server_code)"
+    case "$c" in 200) echo "board $HOST: model server ready ($(server_model))" ;;
+                 503) echo "board $HOST: model server is loading" ;;
+                 *)   echo "board $HOST: model server not running" ;; esac
+    exit 0 ;;
+  stop)
+    remote "pkill -x llama-server" && echo "model server stopped" || echo "model server was not running"; exit 0 ;;
+esac
+
+# 2. Make sure the model server is up (start it if you agree).
+code="$(server_code)"
+if [ "$code" != 200 ] && [ "$code" != 503 ]; then
+  if remote "pgrep -x llama-server >/dev/null"; then
+    code=503   # process exists but not answering yet
+  else
+    printf 'The model server is not running on the board. Start it now with the %s model? [Y/n] ' "$START_MODEL"
+    read -r ans </dev/tty || ans=n
+    case "$ans" in n|N|no|NO) echo "not started. Start it on the board with ./serve.sh"; exit 1 ;; esac
+    remote "cd '$BOARD_PROJECT' && nohup ./serve.sh '$START_MODEL' > .cache/serve.log 2>&1 < /dev/null &"
+    code=503
+  fi
+fi
+if [ "$code" = 503 ]; then
+  printf '· model loading (the 9B takes about a minute)'
+  for _ in $(seq 1 240); do
+    sleep 2; code="$(server_code)"; [ "$code" = 200 ] && break
+    remote "pgrep -x llama-server >/dev/null" || break
+    printf '.'
+  done; echo
+  [ "$code" = 200 ] || { echo "agent-here: the model server did not come up. Last lines of its log on the board:"
+                         remote "tail -n 15 '$BOARD_PROJECT/.cache/serve.log'" || true; exit 1; }
+fi
+
+# 3. Forward a free local port to the board's server, through the same connection.
+LPORT=""
+for p in $(seq 18080 18099); do
+  if "$SSH" -S "$SOCK" -O forward -L "$p:127.0.0.1:$BOARD_PORT" "$BOARD_USER@$HOST" >/dev/null 2>&1; then LPORT="$p"; break; fi
+done
+[ -n "$LPORT" ] || { echo "agent-here: no free local port in 18080-18099"; exit 1; }
+
+echo "· board $HOST, model $(server_model), workspace $WS"
+# 4. Run the agent (not exec: the trap must close the ssh connection afterwards).
+set +e
+PYTHONPATH="$DEST/src" "$PY" -m agent --workspace "$WS" --base-url "http://127.0.0.1:$LPORT" \
+  --logs-dir "$DEST/logs" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"}
+rc=$?
+set -e
+echo "· closed the connection to the board (the model server keeps running; agent-here --stop-server stops it)"
+exit $rc
