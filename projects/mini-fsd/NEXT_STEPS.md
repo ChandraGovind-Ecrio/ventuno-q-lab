@@ -40,7 +40,11 @@ for L in district grid; do MINI_FSD_LAYOUT=$L .venv/bin/python training/chain.py
 ```
 Ship it only if `district` improves and `grid` stays clean (then copy `models/policy_r6.npz` to `weights/fsd_policy.npz`, rebuild the image, rerun the tests).
 
-## 3. Then: 3D
+## 3. Ideas for later
+
+A numbered, time-estimated list of things to add is in `ROADMAP.md` (road closures with rerouting, curved roads, what-the-AI-sees panel, race mode, safety net, 3D, ...). Pick by number.
+
+## 4. Then: 3D
 
 `training/README.md` ("Scaling to a 3D simulator") lists what a Gazebo world must provide (same topics, the semantic map generated from `world.py`, `/perception` from a camera + detector on the NPU)
 and how `dataset_recorder` records new training data from topics alone. Cheap first step: a three.js 3D view of the existing city in the browser. Real step: Gazebo Harmonic headless replacing `sim_node`,
