@@ -1,0 +1,10 @@
+[setup] free disk: 31103 MB (need >= 5000 MB)
+[setup] creating .venv
+[setup] bootstrapping pip from https://bootstrap.pypa.io/pip/zipapp/pip-26.3.pyz
+[setup] installing requirements.txt
+[setup] building fsd-ros-sim:local
+[setup] image: fsd-ros-sim:local 1.37GB
+[setup] linked /home/arduino/ArduinoApps/mini-fsd -> /home/arduino/VentunoProjects/ventuno-q-lab/projects/mini-fsd
+[setup] size: 87M	.venv
+[setup] size: 19M	.cache
+[setup] done. free disk now: 30963 MB

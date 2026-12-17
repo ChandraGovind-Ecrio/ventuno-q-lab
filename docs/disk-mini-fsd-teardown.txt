@@ -1,0 +1,6 @@
+[teardown] removing .venv (87M)
+[teardown] removing .cache (106M)
+[teardown] removing image fsd-ros-sim:local
+[teardown] removed link /home/arduino/ArduinoApps/mini-fsd
+[teardown] note: Docker keeps its build cache, so little disk is freed. For a true from-scratch rebuild run: MF_DOCKER_BUILD_ARGS=--no-cache ./setup.sh
+[teardown] free disk: 30910 MB -> 31103 MB (freed 193 MB)
