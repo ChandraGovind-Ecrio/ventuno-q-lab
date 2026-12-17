@@ -1,0 +1,2 @@
+# name  url  sha256   (setup.sh downloads into models/ and verifies)
+# mini-fsd downloads no models: the simulator, planner and lidar are plain numpy.
