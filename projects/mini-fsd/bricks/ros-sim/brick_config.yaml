@@ -1,0 +1,3 @@
+id: ros-sim
+name: ROS 2 robot simulation
+description: ROS 2 Jazzy container with a 2D differential-drive simulator, mode mux, FSD planner and a rosbridge websocket on port 9090

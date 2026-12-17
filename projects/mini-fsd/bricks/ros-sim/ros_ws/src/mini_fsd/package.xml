@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>mini_fsd</name>
+  <version>0.1.0</version>
+  <description>Mini FSD proof of concept: 2D robot sim, mode mux and A*/pure-pursuit self-driving</description>
+  <maintainer email="none@example.com">mini-fsd</maintainer>
+  <license>MPL-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>rosbridge_server</exec_depend>
+  <exec_depend>rosapi</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

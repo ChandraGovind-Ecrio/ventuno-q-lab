@@ -1,0 +1,11 @@
+services:
+  ros-sim:
+    # Built locally by bricks/ros-sim/build_image.sh (never pulled from a registry)
+    image: fsd-ros-sim:local
+    pull_policy: never
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9090' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
