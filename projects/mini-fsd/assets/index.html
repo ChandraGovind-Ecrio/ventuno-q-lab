@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mini-fsd</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>mini-fsd</h1>
+    <div id="mode-badge" class="badge manual">MANUAL</div>
+    <div id="behavior" class="behavior">Manual driving</div>
+    <div id="conn" class="conn off">connecting…</div>
+  </header>
+  <main>
+    <div class="stage">
+      <canvas id="view" width="1120" height="720"></canvas>
+      <div id="toast" class="toast"></div>
+    </div>
+    <aside>
+      <section class="dash">
+        <div class="speed"><span id="v-kmh">0</span><small>km/h</small></div>
+        <div class="limit" id="limit-sign" title="speed limit"><span id="v-limit">-</span></div>
+        <div class="next" id="v-next">next: -</div>
+      </section>
+      <section>
+        <h2>Driving</h2>
+        <div class="seg" id="driver-seg" title="Who drives when FSD is engaged">
+          <button id="drv-rules" class="on">Rules</button><button id="drv-learned">Learned model</button>
+        </div>
+        <button id="btn-fsd">Engage FSD <kbd>F</kbd></button>
+        <button id="btn-manual">Take over <kbd>M</kbd></button>
+        <button id="btn-stop" class="danger">Stop <kbd>Space</kbd></button>
+        <p id="hint">Click a road to set a destination, then press F.</p>
+        <p class="keys"><kbd>W</kbd> accelerate <kbd>S</kbd> brake / reverse <kbd>A</kbd><kbd>D</kbd> steer (needs speed). Any drive key during FSD takes over.</p>
+      </section>
+      <section>
+        <h2>Traffic rules <small id="v-total"></small></h2>
+        <ul id="rules" class="rules"></ul>
+        <div id="events" class="events"></div>
+      </section>
+      <section class="small">
+        <h2>Car</h2>
+        <dl>
+          <dt>position</dt><dd id="v-pos">-</dd>
+          <dt>heading</dt><dd id="v-yaw">-</dd>
+          <dt>nearest ahead</dt><dd id="v-front">-</dd>
+          <dt>destination</dt><dd id="v-goal">none</dd>
+        </dl>
+      </section>
+    </aside>
+  </main>
+  <script src="libs/socket.io.min.js"></script>
+  <script src="libs/arduino.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
