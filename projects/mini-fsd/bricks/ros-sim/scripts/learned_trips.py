@@ -14,7 +14,19 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import String
 
-GOALS = [(86.0, 10.25), (20.0, 58.0), (70.0, 30.0), (30.0, 40.0), (94.0, 58.0), (40.0, 14.0)]
+import os
+import random
+import sys as _sys
+if os.environ.get('MINI_FSD_LAYOUT', 'grid') == 'grid':
+    GOALS = [(86.0, 10.25), (20.0, 58.0), (70.0, 30.0), (30.0, 40.0), (94.0, 58.0), (40.0, 14.0)]
+else:                                         # other layouts: six reproducible random lane points
+    from mini_fsd.world import World
+    _w = World()
+    _r = random.Random(100)
+    GOALS = []
+    for _ in range(6):
+        _e = _r.choice(_w.edges)
+        GOALS.append(tuple(float(c) for c in _e.pts[_r.randrange(len(_e.pts))]))
 
 
 class T(Node):

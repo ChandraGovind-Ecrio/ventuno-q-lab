@@ -156,6 +156,40 @@ It refuses to run while a `fsd-ros-sim:local` container is running. Docker keeps
 disk. For a true from-scratch rebuild: `MF_DOCKER_BUILD_ARGS=--no-cache ./setup.sh`.
 Disk figures are in `docs/disk-mini-fsd-*.txt` at the repo root.
 
+## Map layouts
+
+Two layouts ship, selected by `MINI_FSD_LAYOUT` (default `grid`). Roads are straight with 90-degree junctions in both; layouts differ in block sizes, which streets exist, and where signals, stop signs and slow zones are.
+
+| Layout | What it is |
+|---|---|
+| `grid` | the original 4 x 3 regular city, 112 x 72 m (the layout the models were trained on) |
+| `district` | 5 x 4 irregular city, 128 x 94 m: uneven blocks, **three streets removed** (so some junctions become T-junctions and routes need detours), six signalised junctions, four slow zones |
+
+![the district layout](docs/layout_district.png)
+
+```bash
+./run.sh layout                 # show which layout the app uses
+./run.sh layout district        # switch the app to it, then:
+./run.sh restart                # (no image rebuild needed; it is an environment variable on the ros-sim container)
+./run.sh preview                # re-render docs/layout_*.png
+MINI_FSD_LAYOUT=district ./run.sh stress 10 3      # any offline command can run on another layout
+```
+Adding a layout means adding an entry to `LAYOUTS` in `world.py` (positions of the street lines, which links are removed, signal and zone sets); `tests/test_layouts.py` then checks it
+(every lane reachable, no dead ends, drivable turns, removed streets solid, signals never conflict). Curved roads and other junction angles are not supported yet (that needs a different road engine).
+
+Measured on `district`, with the models trained only on `grid` (no retraining):
+
+| Test | Rules driver | Learned driver (shipped model) |
+|---|---|---|
+| 30 random trips offline (`./run.sh stress 10 3`) | **30 / 30 clean** | |
+| 14 trips x 2 seeds, 100 ms latency + compensation | 28 / 28 clean | **26 / 28 clean** (1 red light, 1 rolled stop sign) |
+| 6 chained trips x 3 seeds (`training/chain.py`) | 18 / 18 | **13 / 18**: all five failures are rolled stop signs, three of them at the same T-junction |
+| 6 real-time ROS trips (`./run.sh e2e-learned`) | 6 / 6 | 6 / 6 |
+| The original `grid` after the change | unit tests unchanged, 17 / 17 end-to-end | same |
+
+So the learned driver carries over to a map it never saw, but it is weaker where a junction looks different from the four-way crossings it trained on (T-junctions where a street was removed).
+That is a normal generalisation gap; fine-tuning on this layout is the fix (see `NEXT_STEPS.md`).
+
 ## Learned driver (a small neural network that drives)
 
 A CNN looks at a 64 x 64 bird's-eye image around the car (road, route and its speed limit, stop lines, crosswalks, signal colours it can see,
@@ -189,7 +223,7 @@ so it can still miss a stop line occasionally (1 of 28 at 150 ms), which the rul
 
 | Command | What it checks | Needs |
 |---|---|---|
-| `./run.sh unit` | 38 tests (~30 s), including the observation builder, numpy network and learned driver: the world and lane graph (every lane reachable, turns drivable, signals never green both ways), vehicle limits, lidar, pedestrians, perception, every rule firing exactly once, and closed-loop drives (arrives with zero violations; holds at red then goes on green; waits at stop signs; rejects unreachable goals) | image |
+| `./run.sh unit` | 41 tests (~30 s), including the observation builder, numpy network, learned driver and the layout checks: the world and lane graph (every lane reachable, turns drivable, signals never green both ways), vehicle limits, lidar, pedestrians, perception, every rule firing exactly once, and closed-loop drives (arrives with zero violations; holds at red then goes on green; waits at stop signs; rejects unreachable goals) | image |
 | `./run.sh drive` | the offline closed loop on 3 routes, faster than real time | image |
 | `./run.sh stress [GOALS] [SEEDS]` | random destinations x pedestrian seeds; every run must arrive with zero violations. `./run.sh stress 14 4` = 56 runs (~10 min on 6 cores). Re-run a few with `scripts/stress.py 14 4 3:2 7:3`; replay one with `scripts/trace.py GOAL SEED T0 T1` | image |
 | `./run.sh e2e` | 17 checks on the real ROS nodes in real time (~5 min), including the dataset recorder and a learned-driver trip: topics, manual drive and braking, a rolled stop sign is counted, FSD refused without a goal, FSD arrives with no violations and explains itself, takeover, STOP, off-road destination ends in BLOCKED | image |

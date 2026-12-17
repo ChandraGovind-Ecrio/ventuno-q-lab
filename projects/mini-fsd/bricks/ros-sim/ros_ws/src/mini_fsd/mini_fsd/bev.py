@@ -10,7 +10,6 @@ import math
 
 import numpy as np
 
-from mini_fsd import world as world_mod
 
 SPEC = {
     'version': 1,
@@ -54,16 +53,7 @@ class ObsBuilder:
         gx = (np.arange(self.nx) + 0.5) * GRES
         gy = (np.arange(self.ny) + 0.5) * GRES
         xx, yy = np.meshgrid(gx, gy)
-        xs, ys, half = world_mod.XS, world_mod.YS, world_mod.HALF
-        inx = (xx >= xs[0] - half) & (xx <= xs[-1] + half)
-        iny = (yy >= ys[0] - half) & (yy <= ys[-1] + half)
-        hor = np.zeros_like(xx, dtype=bool)
-        ver = np.zeros_like(xx, dtype=bool)
-        for yc in ys:
-            hor |= np.abs(yy - yc) <= half
-        for xc in xs:
-            ver |= np.abs(xx - xc) <= half
-        self.road = (inx & hor) | (iny & ver)
+        self.road = world.road_mask(xx, yy)                        # the layout decides where the road is
         self.stop = np.zeros_like(self.road)
         for sl in world.stop_lines:
             if sl['kind'] == 'stop':

@@ -36,27 +36,24 @@ function onWorld(w) {
   canvas.width = w.W * S; canvas.height = w.H * S;
   staticLayer = document.createElement('canvas'); staticLayer.width = canvas.width; staticLayer.height = canvas.height;
   const g = staticLayer.getContext('2d'); toWorldTransform(g);
-  const { xs, ys, half, sidewalk: sw } = w;
-  const x0 = xs[0] - half, x1 = xs[xs.length - 1] + half, y0 = ys[0] - half, y1 = ys[ys.length - 1] + half;
+  const { half, sidewalk: sw, links, nodes } = w;                                // street links + intersection boxes (so removed streets stay solid)
+  const rects = links.concat(nodes);
   g.fillStyle = '#273039'; g.fillRect(0, 0, w.W, w.H);                         // ground
   g.fillStyle = '#4b5666';                                                      // sidewalks
-  ys.forEach((yc) => g.fillRect(x0 - sw, yc - half - sw, x1 - x0 + 2 * sw, 2 * (half + sw)));
-  xs.forEach((xc) => g.fillRect(xc - half - sw, y0 - sw, 2 * (half + sw), y1 - y0 + 2 * sw));
+  rects.forEach(([ax, ay, bx, by]) => g.fillRect(ax - sw, ay - sw, bx - ax + 2 * sw, by - ay + 2 * sw));
   w.buildings.forEach(([bx0, by0, bx1, by1, h]) => {                            // buildings
     const l = 36 + (h - 6) / 16 * 16;
     g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(bx0 + 0.7, by0 - 0.7, bx1 - bx0, by1 - by0);
     g.fillStyle = `hsl(215, 14%, ${l}%)`; g.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
     g.fillStyle = `hsl(215, 14%, ${l + 6}%)`; g.fillRect(bx0 + 0.8, by0 + 0.8, bx1 - bx0 - 1.6, by1 - by0 - 1.6);
   });
+  g.fillStyle = '#4b5666';                                                      // pavements again, over any building shadow
+  rects.forEach(([ax, ay, bx, by]) => g.fillRect(ax - sw, ay - sw, bx - ax + 2 * sw, by - ay + 2 * sw));
   g.fillStyle = '#1c2027';                                                      // asphalt
-  ys.forEach((yc) => g.fillRect(x0, yc - half, x1 - x0, 2 * half));
-  xs.forEach((xc) => g.fillRect(xc - half, y0, 2 * half, y1 - y0));
-  g.strokeStyle = '#d9b84a'; g.lineWidth = 0.18; g.setLineDash([2, 2]);        // centre lines
-  ys.forEach((yc) => { g.beginPath(); g.moveTo(x0, yc); g.lineTo(x1, yc); g.stroke(); });
-  xs.forEach((xc) => { g.beginPath(); g.moveTo(xc, y0); g.lineTo(xc, y1); g.stroke(); });
+  rects.forEach(([ax, ay, bx, by]) => g.fillRect(ax, ay, bx - ax, by - ay));
+  g.strokeStyle = '#d9b84a'; g.lineWidth = 0.18; g.setLineDash([2, 2]);        // centre lines, link by link
+  links.forEach(([ax, ay, bx, by]) => { g.beginPath(); if (bx - ax > by - ay) { g.moveTo(ax, (ay + by) / 2); g.lineTo(bx, (ay + by) / 2); } else { g.moveTo((ax + bx) / 2, ay); g.lineTo((ax + bx) / 2, by); } g.stroke(); });
   g.setLineDash([]);
-  g.fillStyle = '#1c2027';                                                      // intersections hide the dashes
-  xs.forEach((xc) => ys.forEach((yc) => g.fillRect(xc - half, yc - half, 2 * half, 2 * half)));
   w.crosswalks.forEach((c) => {                                                 // zebra crossings
     g.save(); g.translate(c.cx, c.cy); g.rotate(Math.atan2(c.wy, c.wx)); g.fillStyle = '#d8dde6';
     for (let u = -c.half_u + 0.5; u < c.half_u; u += 1.0) g.fillRect(-c.half_w, u - 0.25, 2 * c.half_w, 0.5);

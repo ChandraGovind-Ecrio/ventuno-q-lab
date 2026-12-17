@@ -5,6 +5,7 @@ Right-hand traffic. Coordinates in metres, origin bottom-left, x east, y north.
 """
 import heapq
 import math
+import os
 import random
 
 import numpy as np
@@ -12,9 +13,24 @@ import numpy as np
 from mini_fsd.gridmap import GridMap
 
 # ---- layout ---------------------------------------------------------------
-W, H = 112.0, 72.0
-XS = (14.0, 42.0, 70.0, 98.0)          # vertical road centre lines  (i)
-YS = (12.0, 36.0, 60.0)                # horizontal road centre lines (j)
+# Pick the layout with the environment variable MINI_FSD_LAYOUT (default "grid"). All roads are straight with 90-degree junctions;
+# layouts differ in block sizes, which links exist, and where signals / stop signs / slow zones are.
+LAYOUTS = {
+    'grid': dict(      # 4 x 3 regular grid, 112 x 72 m (the layout the models were trained on)
+        W=112.0, H=72.0, XS=(14.0, 42.0, 70.0, 98.0), YS=(12.0, 36.0, 60.0),
+        SIGNALS={(1, 1), (2, 0), (2, 2), (3, 1)}, ZONES={(1, 1, 'E'), (2, 1, 'W')}, REMOVED=()),
+    'district': dict(  # 5 x 4 irregular grid, 128 x 94 m: uneven blocks, three streets removed (T-junctions, detours), more signals, more slow zones
+        W=128.0, H=94.0, XS=(14.0, 36.0, 62.0, 84.0, 114.0), YS=(12.0, 34.0, 58.0, 80.0),
+        SIGNALS={(1, 1), (2, 2), (3, 1), (2, 0), (3, 3), (4, 1)},
+        ZONES={(3, 0, 'W'), (2, 0, 'E'), (0, 1, 'N'), (0, 2, 'S')},
+        REMOVED=(((2, 1), (3, 1)), ((1, 1), (1, 2)), ((2, 2), (3, 2)))),
+}
+LAYOUT = os.environ.get('MINI_FSD_LAYOUT', 'grid')
+if LAYOUT not in LAYOUTS:
+    raise ValueError('unknown MINI_FSD_LAYOUT %r; choose one of %s' % (LAYOUT, ', '.join(LAYOUTS)))
+_L = LAYOUTS[LAYOUT]
+W, H, XS, YS = _L['W'], _L['H'], _L['XS'], _L['YS']
+REMOVED_LINKS = {frozenset(link) for link in _L['REMOVED']}        # pairs of (i, j) intersections with no road between them
 HALF = 3.5                             # road half width (two 3.5 m lanes)
 LANE = 1.75                            # lane centre offset from the road centre line
 NODE_R = 7.5                           # lane-graph junction nodes sit this far from an intersection centre
@@ -31,8 +47,8 @@ RIGHT = {v: k for k, v in LEFT.items()}
 OPP = {'E': 'W', 'N': 'S', 'W': 'E', 'S': 'N'}
 
 LIMIT_ROAD, LIMIT_STRAIGHT, LIMIT_TURN, LIMIT_ZONE = 8.0, 6.0, 4.0, 4.5   # m/s
-SIGNAL_INTERSECTIONS = {(1, 1), (2, 0), (2, 2), (3, 1)}                   # everything else is a stop sign
-ZONE_EDGES = {(1, 1, 'E'), (2, 1, 'W')}                                   # slow zone: road leaving (i, j) heading d
+SIGNAL_INTERSECTIONS = _L['SIGNALS']                                      # everything else is a stop sign
+ZONE_EDGES = _L['ZONES']                                                  # slow zone: road leaving (i, j) heading d
 GREEN_S, YELLOW_S, ALL_RED_S = 10.0, 3.0, 1.5
 CYCLE_S = 2 * (GREEN_S + YELLOW_S + ALL_RED_S)
 
@@ -52,7 +68,9 @@ def lane_pt(i, j, d, r):
 def neighbour(i, j, d):
     dx, dy = DIRS[d]
     i2, j2 = i + int(dx), j + int(dy)
-    return (i2, j2) if 0 <= i2 < len(XS) and 0 <= j2 < len(YS) else None
+    if not (0 <= i2 < len(XS) and 0 <= j2 < len(YS)) or frozenset(((i, j), (i2, j2))) in REMOVED_LINKS:
+        return None
+    return (i2, j2)
 
 
 class Edge:
@@ -184,6 +202,12 @@ class World:
         for i in range(len(XS) - 1):
             for j in range(len(YS) - 1):
                 b.append([XS[i] + m, YS[j] + m, XS[i + 1] - m, YS[j + 1] - m])
+        for a, c in (sorted(link) for link in REMOVED_LINKS):          # no road here: the former street (and its pavements) is solid
+            (i, j), (i2, j2) = a, c
+            if j == j2:
+                b.append([XS[i] + HALF, YS[j] - m, XS[i2] - HALF, YS[j] + m])
+            else:
+                b.append([XS[i] - m, YS[j] + HALF, XS[i] + m, YS[j2] - HALF])
         b += [[0.5, 0.5, x_lo, H - 0.5], [x_hi, 0.5, W - 0.5, H - 0.5],
               [x_lo, 0.5, x_hi, y_lo], [x_lo, y_hi, x_hi, H - 0.5]]
         self.buildings = [r + [round(rnd.uniform(6.0, 22.0), 1)] for r in b]
@@ -196,10 +220,29 @@ class World:
         occ[0, :] = occ[-1, :] = occ[:, 0] = occ[:, -1] = True
         return GridMap(occ, GRID_RES)
 
+    def road_mask(self, xx, yy):
+        """True where (xx, yy) is road surface: the street strips, minus links that were removed. Works on scalars or arrays."""
+        xx, yy = np.asarray(xx, dtype=float), np.asarray(yy, dtype=float)
+        inx = (xx >= XS[0] - HALF) & (xx <= XS[-1] + HALF)
+        iny = (yy >= YS[0] - HALF) & (yy <= YS[-1] + HALF)
+        hor = np.zeros(np.broadcast(xx, yy).shape, dtype=bool)
+        ver = np.zeros(np.broadcast(xx, yy).shape, dtype=bool)
+        for yc in YS:
+            hor = hor | (np.abs(yy - yc) <= HALF)
+        for xc in XS:
+            ver = ver | (np.abs(xx - xc) <= HALF)
+        mask = (inx & hor) | (iny & ver)
+        for a, c in (sorted(link) for link in REMOVED_LINKS):
+            (i, j), (i2, j2) = a, c
+            if j == j2:
+                gone = (xx > XS[i] + HALF) & (xx < XS[i2] - HALF) & (np.abs(yy - YS[j]) <= HALF)
+            else:
+                gone = (yy > YS[j] + HALF) & (yy < YS[j2] - HALF) & (np.abs(xx - XS[i]) <= HALF)
+            mask = mask & ~gone
+        return mask
+
     def on_road(self, x, y):
-        in_x = XS[0] - HALF <= x <= XS[-1] + HALF
-        in_y = YS[0] - HALF <= y <= YS[-1] + HALF
-        return (in_x and any(abs(y - yc) <= HALF for yc in YS)) or (in_y and any(abs(x - xc) <= HALF for xc in XS))
+        return bool(self.road_mask(x, y))
 
     # ---- spatial index, locate, route ---------------------------------------
     def _index(self):
@@ -255,9 +298,22 @@ class World:
         return pts, eids
 
     # ---- UI description -------------------------------------------------------
+    def _links(self):
+        """Road rectangles between intersection boxes, one per existing street link (for drawing)."""
+        out = []
+        for i in range(len(XS)):
+            for j in range(len(YS)):
+                if neighbour(i, j, 'E'):
+                    out.append([XS[i] + HALF, YS[j] - HALF, XS[i + 1] - HALF, YS[j] + HALF])
+                if neighbour(i, j, 'N'):
+                    out.append([XS[i] - HALF, YS[j] + HALF, XS[i] + HALF, YS[j + 1] - HALF])
+        return out
+
     def to_json(self):
         return {
-            'W': W, 'H': H, 'xs': list(XS), 'ys': list(YS), 'half': HALF, 'sidewalk': SIDEWALK,
+            'W': W, 'H': H, 'layout': LAYOUT, 'xs': list(XS), 'ys': list(YS), 'half': HALF, 'sidewalk': SIDEWALK,
+            'nodes': [[XS[i] - HALF, YS[j] - HALF, XS[i] + HALF, YS[j] + HALF] for i in range(len(XS)) for j in range(len(YS))],
+            'links': self._links(),
             'buildings': self.buildings,
             'crosswalks': [{k: c[k] for k in ('id', 'cx', 'cy', 'wx', 'wy', 'ax', 'ay', 'half_w', 'half_u')}
                            for c in self.crosswalks],

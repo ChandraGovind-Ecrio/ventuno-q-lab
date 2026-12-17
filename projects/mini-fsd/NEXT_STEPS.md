@@ -26,6 +26,20 @@ Note anything that looks or feels wrong, then update "Not verified" in the READM
 `data/` (about 5.4 GB) and `models/` are gitignored; the 1.3 MB `weights/fsd_policy.npz` is committed. If you want the disk back: `rm -rf data` (datasets can be regenerated with `./run.sh train`, about 2 h);
 `docker rmi node:22-alpine` (only used by `./run.sh uitest`; it is re-pulled when needed).
 
+## 2b. Optional: teach the learned model the new map (about 45 min, mostly unattended)
+
+On `district` the shipped model misses some stop lines at T-junctions (13/18 chained trips vs 18/18 for the rules driver). Fine-tune it on that layout without forgetting `grid`:
+```bash
+cd ~/VentunoProjects/ventuno-q-lab/projects/mini-fsd
+export MINI_FSD_LAYOUT=district
+nohup env PYTHONUNBUFFERED=1 .venv/bin/python training/collect.py --out data/round_6 --routes 80 --first 600 --beta 0.25 \
+      --policy bricks/ros-sim/ros_ws/src/mini_fsd/weights/fsd_policy.npz --lag-mix --perturb > data/collect_r6.log 2>&1 &
+# when it prints "wrote ... samples":
+unset MINI_FSD_LAYOUT; .venv/bin/python training/train.py --tag r6 --epochs 4 --init models/policy_r5.pt --no-export
+for L in district grid; do MINI_FSD_LAYOUT=$L .venv/bin/python training/chain.py --weights models/policy_r6.npz --seeds 3; done
+```
+Ship it only if `district` improves and `grid` stays clean (then copy `models/policy_r6.npz` to `weights/fsd_policy.npz`, rebuild the image, rerun the tests).
+
 ## 3. Then: 3D
 
 `training/README.md` ("Scaling to a 3D simulator") lists what a Gazebo world must provide (same topics, the semantic map generated from `world.py`, `/perception` from a camera + detector on the NPU)
