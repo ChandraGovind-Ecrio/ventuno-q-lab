@@ -5,7 +5,7 @@ services:
     pull_policy: never
     restart: unless-stopped
     environment:
-      MINI_FSD_LAYOUT: grid          # grid | district  (change with ./run.sh layout NAME, then ./run.sh restart)
+      MINI_FSD_LAYOUT: district          # grid | district  (change with ./run.sh layout NAME, then ./run.sh restart)
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9090' || exit 1"]
       interval: 5s
