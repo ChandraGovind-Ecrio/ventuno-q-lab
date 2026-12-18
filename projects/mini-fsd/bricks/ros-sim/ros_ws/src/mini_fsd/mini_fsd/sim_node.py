@@ -43,12 +43,17 @@ class SimNode(Node):
         self.dyn_pub = self.create_publisher(String, '/sim/dynamic', 10)
         self.rules_pub = self.create_publisher(String, '/rules', 10)
         self.tf = TransformBroadcaster(self)
+        self.closures_pub = self.create_publisher(String, '/closures', latched)
+        self.create_subscription(String, '/closures/set', self.on_closure, 10)
+        self.note, self.seq = '', 0
 
         self.create_timer(0.05, self.step)            # 20 Hz physics
         self.create_timer(0.1, self.publish_sensors)  # 10 Hz lidar + ground-truth dynamics
         self.create_timer(0.5, self.publish_rules)
         self.create_timer(5.0, self.publish_world)    # re-latch for late joiners
         self.publish_world()
+        self.publish_closures()
+        self.create_timer(2.0, self.publish_closures)
         v = self.sim.veh
         self.get_logger().info('city sim ready: %.0f x %.0f m, start (%.1f, %.1f)' % (
             self.sim.world.W, self.sim.world.H, v.x, v.y))
@@ -56,6 +61,27 @@ class SimNode(Node):
     def on_cmd(self, msg):
         self.cmd = (msg.linear.x, msg.angular.z)
         self.cmd_time = self.get_clock().now()
+
+    def on_closure(self, msg):
+        """{"id": "L00E", "closed": true|false} or {"reopen_all": true}."""
+        try:
+            req = json.loads(msg.data)
+            if req.get('reopen_all'):
+                for lid in list(self.sim.closed):
+                    self.sim.set_closure(lid, False)
+                note = 'all roads reopened'
+            else:
+                note = self.sim.set_closure(str(req['id']), bool(req['closed']))[1]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.get_logger().warn('bad closure request: %s' % msg.data)
+            return
+        self.note, self.seq = note, self.seq + 1
+        self.get_logger().info('closures %s (%s)' % (sorted(self.sim.closed), note))
+        self.publish_closures()
+
+    def publish_closures(self):
+        data = {'closed': sorted(self.sim.closed), 'note': self.note, 'seq': self.seq}
+        self.closures_pub.publish(String(data=json.dumps(data, separators=(',', ':'))))
 
     def step(self):
         now = self.get_clock().now()

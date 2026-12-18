@@ -39,6 +39,8 @@ CW_R0, CW_R1 = 4.1, 6.5                # crosswalk spans this distance range fro
 CW_PED_HALF = 5.0                      # pedestrians walk +-5 m across (road half width + kerb)
 SIDEWALK = 2.5
 GRID_RES = 0.25
+BARRIER_R = 8.0                         # road-closure barriers stand this far from the intersection centre, at both ends
+BARRIER_T = 0.6                         # barrier thickness
 
 DIRS = {'E': (1.0, 0.0), 'N': (0.0, 1.0), 'W': (-1.0, 0.0), 'S': (0.0, -1.0)}
 YAW = {'E': 0.0, 'N': math.pi / 2, 'W': math.pi, 'S': -math.pi / 2}
@@ -63,6 +65,11 @@ def lane_pt(i, j, d, r):
     dx, dy = DIRS[d]
     rx, ry = right_of(d)
     return (XS[i] + dx * r + rx * LANE, YS[j] + dy * r + ry * LANE)
+
+
+def link_id(i, j, d):
+    """Id of the street link leaving (i, j) towards d ('E' or 'N')."""
+    return f'L{i}{j}{d}'
 
 
 def neighbour(i, j, d):
@@ -106,6 +113,7 @@ class World:
         self._build_lanes()
         self._build_features()
         self._build_buildings(rnd)
+        self.links = self._link_table()
         self._index()
         self.grid = self._build_grid()
         self.start_pose = (*lane_pt(0, 0, 'E', NODE_R + 6.0), 0.0)
@@ -255,10 +263,13 @@ class World:
             PE.append(np.full(len(e.pts), e.idx)); PK.append(np.arange(len(e.pts)))
         self.P, self.PE, self.PK, self.T = np.vstack(P), np.concatenate(PE), np.concatenate(PK), np.vstack(T)
 
-    def locate(self, x, y, yaw=None):
-        """Nearest lane point -> (edge idx, point idx, distance). With yaw, lanes pointing the wrong way cost more."""
+    def locate(self, x, y, yaw=None, skip=frozenset()):
+        """Nearest lane point -> (edge idx, point idx, distance). With yaw, lanes pointing the wrong way cost more.
+        Edges in `skip` are ignored."""
         dist = np.hypot(self.P[:, 0] - x, self.P[:, 1] - y)
         cost = dist if yaw is None else dist + 6.0 * (1.0 - (self.T[:, 0] * math.cos(yaw) + self.T[:, 1] * math.sin(yaw)))
+        if skip:
+            cost = np.where(np.isin(self.PE, list(skip)), np.inf, cost)
         n = int(np.argmin(cost))
         return int(self.PE[n]), int(self.PK[n]), float(dist[n])
 
@@ -266,10 +277,12 @@ class World:
         e, _, d = self.locate(x, y)
         return self.edges[e].limit if d < 5.0 else LIMIT_ROAD
 
-    def route(self, start, goal):
-        """Lane-graph route from (edge, k) to (edge, k). Returns (pts (M,2), edge id per point) or None."""
+    def route(self, start, goal, skip=frozenset()):
+        """Lane-graph route from (edge, k) to (edge, k), not using edges in `skip`. Returns (pts (M,2), edge id per point) or None."""
         (es, ks), (eg, kg) = start, goal
         E = self.edges
+        if eg in skip:                       # (the car may already be on a turn leaving a street closed behind it)
+            return None
         if es == eg and kg > ks:
             return E[es].pts[ks:kg + 1], np.full(kg - ks + 1, es)
         src, dst = E[es].b, E[eg].a
@@ -281,6 +294,8 @@ class World:
             if c > best.get(n, math.inf):
                 continue
             for ei in self.out_edges[n]:
+                if ei in skip:
+                    continue
                 e = E[ei]
                 nc = c + e.length / e.limit
                 if nc < best.get(e.b, math.inf):
@@ -298,22 +313,77 @@ class World:
         return pts, eids
 
     # ---- UI description -------------------------------------------------------
-    def _links(self):
-        """Road rectangles between intersection boxes, one per existing street link (for drawing)."""
-        out = []
+    def _link_table(self):
+        """{id: link} for every existing street link between two intersections (the unit that can be closed)."""
+        out = {}
         for i in range(len(XS)):
             for j in range(len(YS)):
                 if neighbour(i, j, 'E'):
-                    out.append([XS[i] + HALF, YS[j] - HALF, XS[i + 1] - HALF, YS[j] + HALF])
+                    out[link_id(i, j, 'E')] = {'ends': ((i, j), (i + 1, j)), 'axis': 'x',
+                                               'rect': [XS[i] + HALF, YS[j] - HALF, XS[i + 1] - HALF, YS[j] + HALF]}
                 if neighbour(i, j, 'N'):
-                    out.append([XS[i] - HALF, YS[j] + HALF, XS[i] + HALF, YS[j + 1] - HALF])
+                    out[link_id(i, j, 'N')] = {'ends': ((i, j), (i, j + 1)), 'axis': 'y',
+                                               'rect': [XS[i] - HALF, YS[j] + HALF, XS[i] + HALF, YS[j + 1] - HALF]}
         return out
+
+    def _links(self):
+        """Road rectangles between intersection boxes, one per existing street link (for drawing)."""
+        return [link['rect'] for link in self.links.values()]
+
+    # ---- road closures -------------------------------------------------------
+    def edge_link(self, edge_idx):
+        """Link a lane edge runs along, or None for turn connectors inside an intersection."""
+        e = self.edges[edge_idx]
+        if e.kind != 'road':
+            return None
+        i, j, d = e.key
+        nb = neighbour(i, j, d)
+        return link_id(i, j, d) if d in 'EN' else link_id(*nb, OPP[d])
+
+    def closed_edges(self, closed):
+        """Edge indices that cannot be driven: lanes on closed links and the turn connectors leading into or out of them."""
+        if not closed:
+            return frozenset()
+        lanes = {e.idx for e in self.edges if self.edge_link(e.idx) in closed}
+        entry_nodes = {self.edges[k].a for k in lanes}
+        exit_nodes = {self.edges[k].b for k in lanes}
+        return frozenset(lanes | {e.idx for e in self.edges
+                                  if e.kind != 'road' and (e.b in entry_nodes or e.a in exit_nodes)})
+
+    def barrier_rects(self, lid):
+        """The two barrier rectangles [x0, y0, x1, y1] across the ends of a link."""
+        link = self.links[lid]
+        (i, j), (i2, j2) = link['ends']
+        h = BARRIER_T / 2
+        if link['axis'] == 'x':
+            return [[x - h, YS[j] - HALF, x + h, YS[j] + HALF] for x in (XS[i] + BARRIER_R, XS[i2] - BARRIER_R)]
+        return [[XS[i] - HALF, y - h, XS[i] + HALF, y + h] for y in (YS[j] + BARRIER_R, YS[j2] - BARRIER_R)]
+
+    def closure_problem(self, lid, x, y, yaw, v):
+        """Why `lid` cannot be closed right now with the car at (x, y, yaw, v); None if it can."""
+        link = self.links.get(lid)
+        if link is None:
+            return 'there is no street there'
+        x0, y0, x1, y1 = link['rect']
+        if x0 - 2.3 <= x <= x1 + 2.3 and y0 - 0.5 <= y <= y1 + 0.5:
+            return 'the car is on that street'
+        # inside, or too near to brake for, an intersection at one of its ends
+        margin = NODE_R + 1.0 + max(0.0, (v * v - LIMIT_TURN ** 2) / 6.0)
+        for i, j in link['ends']:
+            dx, dy = XS[i] - x, YS[j] - y
+            dist = math.hypot(dx, dy)
+            approaching = dx * math.cos(yaw) + dy * math.sin(yaw) > 0.0
+            if dist < HALF + 2.1 or (dist < margin and approaching):
+                return 'the car is too close to it: try again in a moment'
+        return None
 
     def to_json(self):
         return {
             'W': W, 'H': H, 'layout': LAYOUT, 'xs': list(XS), 'ys': list(YS), 'half': HALF, 'sidewalk': SIDEWALK,
             'nodes': [[XS[i] - HALF, YS[j] - HALF, XS[i] + HALF, YS[j] + HALF] for i in range(len(XS)) for j in range(len(YS))],
             'links': self._links(),
+            'link_ids': list(self.links),
+            'barriers': {lid: self.barrier_rects(lid) for lid in self.links},
             'buildings': self.buildings,
             'crosswalks': [{k: c[k] for k in ('id', 'cx', 'cy', 'wx', 'wy', 'ax', 'ay', 'half_w', 'half_u')}
                            for c in self.crosswalks],

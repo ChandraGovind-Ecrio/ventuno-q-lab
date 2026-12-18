@@ -2,12 +2,12 @@
 from mini_fsd.behavior import Driver
 
 
-def drive(sim, goal, max_t=300.0, dt=0.05, verbose=False, driver_factory=Driver, lag=0, sense_every=1):
+def drive(sim, goal, max_t=300.0, dt=0.05, verbose=False, driver_factory=Driver, lag=0, sense_every=1, on_tick=None):
     """Plan to `goal` and drive until ARRIVED / BLOCKED / timeout. Returns a result dict.
 
     `driver_factory(world)` makes the driver: the rules-based `Driver` (default) or a `LearnedDriver`.
     `lag` delays every command by that many ticks and `sense_every` refreshes perception/lidar only every n-th tick, to
-    mimic the latency of a real ROS pipeline.
+    mimic the latency of a real ROS pipeline. `on_tick(sim, driver)` runs every step (used to close roads mid-trip).
     """
     d = driver_factory(sim.world)
     v = sim.veh
@@ -22,6 +22,10 @@ def drive(sim, goal, max_t=300.0, dt=0.05, verbose=False, driver_factory=Driver,
         if sn is None or tick % sense_every == 0:
             sn = sim.sense()
         tick += 1
+        if on_tick:
+            on_tick(sim, d)
+            if d.route is None:
+                return {'result': 'BLOCKED', 'msg': 'no way through after a closure', 'time': sim.t - t0, 'route_m': 0.0, 'driver': d}
         out = d.update(sim.t, dt, v.x, v.y, v.yaw, v.v, sn['perception'], sn['points'], v.w)
         if verbose and out['text'] != last:
             print(f"  t={sim.t - t0:6.1f}s  v={v.v:4.1f}  {out['status']:8s} {out['text']}")

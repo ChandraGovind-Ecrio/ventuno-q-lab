@@ -39,6 +39,7 @@ def stop_speed(d):
 class Route:
     def __init__(self, world, pts, eids):
         self.pts = pts
+        self.eids = eids
         n = len(pts)
         ds = np.hypot(*np.diff(pts, axis=0).T) if n > 1 else np.zeros(0)
         self.s = np.concatenate([[0.0], np.cumsum(ds)])
@@ -93,6 +94,8 @@ class Driver:
         self.world = world
         self.route = None
         self.k = 0
+        self.goal = None
+        self.closed = frozenset()      # ids of closed street links
         self.seen = {}                  # signal id -> (state, time last seen)
         self.ped_mem = {}               # pedestrian id -> (last report, time last seen)
         self.blocked_t = 0.0
@@ -101,18 +104,70 @@ class Driver:
     def plan(self, x, y, yaw, goal):
         """Returns (ok, message). On success `self.route` is ready."""
         self.route = None
-        e0, k0, d0 = self.world.locate(x, y, yaw)
+        self.goal = goal
+        skip = self.world.closed_edges(self.closed)
+        e0, k0, d0 = self.world.locate(x, y, yaw, skip)
         if d0 > 4.0:
             return False, 'not on a road: drive back onto a lane first'
-        e1, k1, d1 = self.world.locate(goal[0], goal[1])
-        if d1 > 14.0:
-            return False, 'goal is not near a road'
-        res = self.world.route((e0, k0), (e1, k1))
-        if res is None or len(res[0]) < 3:
-            return False, 'no route to the goal'
+        res, why = self._route_to_goal((e0, k0), goal, skip)
+        if res is None:
+            return False, why
         self.route = Route(self.world, *res)
         self.k, self.blocked_t, self.seen, self.ped_mem = 0, 0.0, {}, {}
         return True, f'route {self.route.length:.0f} m'
+
+    def _route_to_goal(self, start, goal, skip):
+        """(route result, '') or (None, why)."""
+        e1, k1, d1 = self.world.locate(goal[0], goal[1])
+        if d1 > 14.0:
+            return None, 'goal is not near a road'
+        if self.world.edge_link(e1) in self.closed:
+            return None, 'the destination is on a closed road'
+        if e1 in skip:                                   # a turn into a closed street: use the nearest open lane
+            e1, k1, d1 = self.world.locate(goal[0], goal[1], skip=skip)
+        res = self.world.route(start, (e1, k1), skip)
+        if res is None or len(res[0]) < 3:
+            why = 'no way there with these roads closed (the car cannot U-turn)' if self.closed else 'no route to the goal'
+            return None, why
+        return res, ''
+
+    # ---- road closures --------------------------------------------------------
+    def set_closed(self, closed):
+        self.closed = frozenset(closed)
+
+    def reroute(self, x, y, yaw):
+        """Call after `set_closed` during a trip. Returns ('unchanged' | 'rerouted' | 'blocked', message).
+
+        The route is only replaced when it now runs into a closed street, or when a reopened street makes it clearly shorter.
+        What the car has already done at stop signs and lights is carried over.
+        """
+        old = self.route
+        if old is None:
+            return 'unchanged', ''
+        k = self._progress(x, y)[0]
+        skip = self.world.closed_edges(self.closed)
+        cur = int(old.eids[k])                           # the lane or turn the car is on now
+        blocked_ahead = bool(skip.intersection(int(e) for e in old.eids[k:] if e != cur))
+        pts = self.world.edges[cur].pts
+        start = (cur, int(np.argmin(np.hypot(pts[:, 0] - x, pts[:, 1] - y))))
+        res, why = self._route_to_goal(start, self.goal, skip)
+        if res is None:
+            if not blocked_ahead:
+                return 'unchanged', ''
+            self.route = None
+            return 'blocked', why
+        new = Route(self.world, *res)
+        remaining = old.length - float(old.s[k])
+        if not blocked_ahead and new.length > remaining - 10.0:
+            return 'unchanged', ''
+        done = {f['id']: f for f in old.features if f['type'] != 'crosswalk'}
+        for f in new.features:
+            prev = done.get(f['id'])
+            if prev:
+                for key in ('released', 'dwell', 'decision'):
+                    f[key] = prev[key]
+        self.route, self.k, self.blocked_t = new, 0, 0.0
+        return 'rerouted', f'rerouted: {new.length:.0f} m to go' if blocked_ahead else f'shorter way open: {new.length:.0f} m to go'
 
     def _progress(self, x, y):
         r = self.route

@@ -72,6 +72,13 @@ class LearnedDriver:
     def route(self, value):
         self.planner.route = value
 
+    def set_closed(self, closed):
+        self.planner.set_closed(closed)
+
+    def reroute(self, x, y, yaw):
+        """New route after a closure; the observation memory (stops made, lights and people seen) is kept."""
+        return self.planner.reroute(x, y, yaw)
+
     def plan(self, x, y, yaw, goal):
         ok, msg = self.planner.plan(x, y, yaw, goal)
         self.reset_state()

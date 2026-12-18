@@ -38,6 +38,8 @@ class FsdNode(Node):
         self.perception = {'signals': {}, 'peds': []}
         self.goal = None
         self.enabled = False
+        self.closed = frozenset()   # closed street links, from the sim
+        self.notice, self.notice_until = '', 0.0
         self.last = self.get_clock().now()
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
@@ -47,6 +49,7 @@ class FsdNode(Node):
         self.create_subscription(PoseStamped, '/fsd/goal', self.on_goal, 10)
         self.create_subscription(Bool, '/fsd/enable', self.on_enable, 10)
         self.create_subscription(String, '/fsd/driver', self.on_driver, 10)
+        self.create_subscription(String, '/closures', self.on_closures, latched)
         self.cmd_pub = self.create_publisher(Twist, '/fsd/cmd_vel', 10)
         self.path_pub = self.create_publisher(Path, '/fsd/path', latched)
         self.status_pub = self.create_publisher(String, '/fsd/status', 10)
@@ -105,9 +108,34 @@ class FsdNode(Node):
                     self.status('BLOCKED', 'learned model unavailable')
                 return
         self.driver_name, self.driver = name, self.drivers[name]
+        self.driver.set_closed(self.closed)
         self.get_logger().info('driver: %s' % name)
         if self.enabled:
             self.plan()
+
+    def on_closures(self, msg):
+        closed = frozenset(json.loads(msg.data)['closed'])
+        if closed == self.closed:
+            return
+        self.closed = closed
+        for d in self.drivers.values():
+            d.set_closed(closed)
+        if not self.enabled or self.pose is None or self.driver.route is None:
+            return
+        x, y, yaw, _ = self.pose
+        state, why = self.driver.reroute(x, y, yaw)
+        if state == 'unchanged':
+            return
+        self.get_logger().info('%s: %s' % (state, why))
+        if state == 'blocked':
+            self.publish_path(None)
+            self.publish_route_json()
+            self.status('BLOCKED', why)
+            return
+        self.notice = why
+        self.notice_until = self.get_clock().now().nanoseconds * 1e-9 + 4.0
+        self.publish_path(self.driver.route.pts)
+        self.publish_route_json()
 
     # ---- planning ---------------------------------------------------------
     def plan(self):
@@ -161,6 +189,8 @@ class FsdNode(Node):
         x, y, yaw, v = self.pose
         t = self.perception.get('t', now.nanoseconds * 1e-9)
         out = self.driver.update(t, dt, x, y, yaw, v, self.perception, self.points, self.yaw_rate)
+        if out['status'] == 'ACTIVE' and now.nanoseconds * 1e-9 < self.notice_until:
+            out['text'] = self.notice
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(out['cmd_v']), float(out['cmd_w'])
         self.cmd_pub.publish(cmd)
