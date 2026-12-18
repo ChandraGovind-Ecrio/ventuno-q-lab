@@ -39,3 +39,5 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; } dt 
 .seg { display:flex; margin:0 0 8px; border:1px solid #3a4352; border-radius:6px; overflow:hidden; }
 .seg button { margin:0; border-radius:0; background:#0e1116; color:var(--muted); font-weight:600; font-size:13px; padding:7px; }
 .seg button.on { background:var(--accent); color:#fff; }
+#btn-close.on { background:#d29922; color:#111; }
+canvas.closing { cursor:pointer; border-color:#d29922; }

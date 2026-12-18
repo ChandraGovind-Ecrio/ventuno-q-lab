@@ -22,7 +22,9 @@ for _ in range(int(25 / 0.05)):
     sim.step(out['cmd_v'], out['cmd_w'], 0.05)
 sn = sim.sense()
 sim.rules.report_collision(sim.t, 'test event')
-state = {'connected': True, 'pose': {'x': v.x, 'y': v.y, 'yaw': v.yaw, 'v': v.v, 'w': v.w}, 'mode': 'FSD', 'reason': '', 'has_goal': True,
+link = sim.world.links and list(sim.world.links)[-1]
+sim.set_closure(link, True)
+state = {'closures': {'closed': sorted(sim.closed), 'note': 'road closed', 'seq': 1}, 'connected': True, 'pose': {'x': v.x, 'y': v.y, 'yaw': v.yaw, 'v': v.v, 'w': v.w}, 'mode': 'FSD', 'reason': '', 'has_goal': True,
          'path': [[round(float(a), 1), round(float(b), 1)] for a, b in d.route.pts[::6]], 'signals': sim.signals,
          'peds': sim.ped_snap, 'behavior': {'status': 'ACTIVE', 'text': out['text'], 'info': out['info'], 'driver': 'rules'},
          'rules': {'counts': sim.rules.counts, 'events': sim.rules.events, 'limit': 8.0},

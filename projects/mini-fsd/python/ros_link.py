@@ -26,6 +26,7 @@ class RosLink:
         self.dyn = {'signals': {}, 'peds': []}
         self.behavior = {'status': '', 'text': '', 'info': {}}
         self.rules = {'counts': {}, 'events': []}
+        self.closures = {'closed': [], 'note': '', 'seq': 0}
         self.on_mode_change = None  # callback(mode_str)
         self._pubs, self._subs = {}, []
 
@@ -48,6 +49,7 @@ class RosLink:
             'goal': roslibpy.Topic(self.ros, '/fsd/goal', 'geometry_msgs/msg/PoseStamped'),
             'request': roslibpy.Topic(self.ros, '/mode_request', 'std_msgs/msg/String'),
             'driver': roslibpy.Topic(self.ros, '/fsd/driver', 'std_msgs/msg/String'),
+            'closure': roslibpy.Topic(self.ros, '/closures/set', 'std_msgs/msg/String'),
         }
         subs = [
             ('/odom', 'nav_msgs/msg/Odometry', self._on_odom, 100),
@@ -57,6 +59,7 @@ class RosLink:
             ('/fsd/behavior', 'std_msgs/msg/String', self._json_into('behavior'), 100),
             ('/sim/dynamic', 'std_msgs/msg/String', self._json_into('dyn'), 100),
             ('/rules', 'std_msgs/msg/String', self._json_into('rules'), 0),
+            ('/closures', 'std_msgs/msg/String', self._json_into('closures'), 0),
             ('/world', 'std_msgs/msg/String', self._json_into('world'), 0),
         ]
         for name, typ, cb, throttle in subs:
@@ -82,6 +85,11 @@ class RosLink:
     def set_driver(self, name):
         if name in ('rules', 'learned') and 'driver' in self._pubs:
             self._pubs['driver'].publish(roslibpy.Message({'data': name}))
+
+    def set_closure(self, lid=None, closed=True, reopen_all=False):
+        if 'closure' in self._pubs:
+            req = {'reopen_all': True} if reopen_all else {'id': str(lid), 'closed': bool(closed)}
+            self._pubs['closure'].publish(roslibpy.Message({'data': json.dumps(req)}))
 
     def request_mode(self, mode):
         if mode in ('FSD', 'MANUAL', 'STOP') and 'request' in self._pubs:
@@ -133,7 +141,8 @@ class RosLink:
         with self.lock:
             return {'connected': self.connected(), 'pose': self.pose, 'mode': self.mode, 'reason': self.reason,
                     'has_goal': self.has_goal, 'path': self.path, 'signals': self.dyn.get('signals', {}),
-                    'peds': self.dyn.get('peds', []), 'behavior': self.behavior, 'rules': self.rules}
+                    'peds': self.dyn.get('peds', []), 'behavior': self.behavior, 'rules': self.rules,
+                    'closures': self.closures}
 
     def scan_snapshot(self):
         with self.lock:

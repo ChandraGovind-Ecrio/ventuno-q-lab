@@ -59,6 +59,13 @@ def on_driver(client, data):
     ros.set_driver(str(data.get('name', '')).lower())
 
 
+def on_closure(client, data):
+    if data.get('reopen_all'):
+        ros.set_closure(reopen_all=True)
+    elif data.get('id'):
+        ros.set_closure(data['id'], bool(data.get('closed', True)))
+
+
 def on_initial_state(client, data):
     w = ros.world_snapshot()
     if w:
@@ -69,6 +76,7 @@ ui.on_message('drive', on_drive)
 ui.on_message('goal', on_goal)
 ui.on_message('mode', on_mode)
 ui.on_message('driver', on_driver)
+ui.on_message('closure', on_closure)
 ui.on_message('get_initial_state', on_initial_state)
 ros.on_mode_change = notify_mcu
 ros.start()

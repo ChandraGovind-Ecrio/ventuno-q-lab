@@ -6,6 +6,7 @@ const S = 10;                      // pixels per metre
 
 const ui = new WebUI();
 let world = null, staticLayer = null, st = null, goal = null;
+let closeMode = false, closureSeq = null;
 const prevCounts = {}, seenEvents = new Set();
 const COLOURS = { GREEN: '#3fb950', YELLOW: '#f2c94c', RED: '#f85149' };
 const MODE_COLOUR = { MANUAL: '#e6e9ef', FSD: '#3fb950', ARRIVED: '#2f81f7', BLOCKED: '#d29922', STOPPED: '#f85149' };
@@ -77,6 +78,19 @@ function draw() {
   if (!world) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#8b93a1'; ctx.fillText('waiting for the city…', 20, 30); return; }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(staticLayer, 0, 0); toWorldTransform(ctx);
   if (!st) return;
+  ((st.closures || {}).closed || []).forEach((id) => {                          // closed streets + barriers
+    const i = world.link_ids.indexOf(id);
+    if (i < 0) return;
+    const [ax, ay, bx, by] = world.links[i];
+    ctx.fillStyle = 'rgba(248,81,73,.22)'; ctx.fillRect(ax, ay, bx - ax, by - ay);
+    world.barriers[id].forEach(([x0, y0, x1, y1]) => {
+      const tall = y1 - y0 > x1 - x0, len = tall ? y1 - y0 : x1 - x0;
+      for (let u = 0, n = 0; u < len - 0.01; u += 0.875, n++) {
+        ctx.fillStyle = n % 2 ? '#fff' : '#f0883e';
+        if (tall) ctx.fillRect(x0 - 0.2, y0 + u, x1 - x0 + 0.4, 0.875); else ctx.fillRect(x0 + u, y0 - 0.2, 0.875, y1 - y0 + 0.4);
+      }
+    });
+  });
   // signal lamps
   world.stop_lines.forEach((s) => {
     if (s.kind !== 'signal') return;
@@ -138,6 +152,10 @@ function updatePanel() {
     const front = st.scan.ranges.slice(75, 105);
     $('v-front').textContent = Math.min(...front) >= st.scan.max - 0.05 ? 'clear' : Math.min(...front).toFixed(1) + ' m';
   }
+  const cl = st.closures || { closed: [], note: '', seq: 0 };
+  $('v-closed').textContent = cl.closed.length ? cl.closed.length + ' closed' : '';
+  if (closureSeq !== null && cl.seq !== closureSeq && cl.note) toast(cl.note.charAt(0).toUpperCase() + cl.note.slice(1));
+  closureSeq = cl.seq;
   $('v-goal').textContent = st.has_goal && goal ? goal.x.toFixed(0) + ', ' + goal.y.toFixed(0) : 'none';
   $('hint').textContent = {
     MANUAL: st.reason || (st.has_goal ? 'Destination set. Press F to engage FSD.' : 'Click a road to set a destination, then press F.'),
@@ -168,8 +186,18 @@ canvas.addEventListener('click', (e) => {
   if (!world) return;
   const r = canvas.getBoundingClientRect();
   const x = (e.clientX - r.left) * canvas.width / r.width / S, y = world.H - (e.clientY - r.top) * canvas.height / r.height / S;
+  if (closeMode || e.shiftKey) { toggleClosure(x, y); return; }
   goal = { x, y }; ui.send_message('goal', { x, y });
 });
+function toggleClosure(x, y) {
+  const i = world.links.findIndex(([ax, ay, bx, by]) => x >= ax - 0.5 && x <= bx + 0.5 && y >= ay - 0.5 && y <= by + 0.5);
+  if (i < 0) { toast('Click on a street between two intersections'); return; }
+  const id = world.link_ids[i];
+  ui.send_message('closure', { id, closed: !((st && st.closures && st.closures.closed) || []).includes(id) });
+}
+function setCloseMode(on) { closeMode = on; $('btn-close').classList.toggle('on', on); canvas.classList.toggle('closing', on); }
+$('btn-close').onclick = () => setCloseMode(!closeMode);
+$('btn-reopen').onclick = () => ui.send_message('closure', { reopen_all: true });
 $('drv-rules').onclick = () => ui.send_message('driver', { name: 'rules' });
 $('drv-learned').onclick = () => ui.send_message('driver', { name: 'learned' });
 $('btn-fsd').onclick = () => ui.send_message('mode', { request: 'FSD' });
@@ -187,6 +215,7 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k in DRIVE) { e.preventDefault(); keys.add(k); sendDrive(); }
   else if (!e.repeat && k === 'f') ui.send_message('mode', { request: 'FSD' });
+  else if (!e.repeat && k === 'c') setCloseMode(!closeMode);
   else if (!e.repeat && k === 'm') ui.send_message('mode', { request: 'MANUAL' });
   else if (!e.repeat && k === ' ') { e.preventDefault(); keys.clear(); ui.send_message('mode', { request: 'STOP' }); }
 });
