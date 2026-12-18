@@ -1,24 +1,24 @@
 # mini-fsd: where we stopped, and where to begin
 
-Updated 2026-12-17. Design and measurements are in `README.md` (section "Learned driver") and `training/README.md`.
+Updated 2026-12-18. Design and measurements are in `README.md` and `training/README.md`.
 
 ## State right now
 
-- **Everything is built, trained and tested; nothing is running in the background.**
+- Road closures are done and tested (README "Road closures"). The user called this the last 2D requirement: next is **3D**, later.
+- The app is set to the `district` layout.
 - Shipped learned model = **round 5** (`bricks/ros-sim/ros_ws/src/mini_fsd/weights/fsd_policy.npz` = `models/policy_r5.npz`, baked into the current `fsd-ros-sim:local`). Round 4 is kept as `models/policy_r4.npz`.
-- Tests on this state: 38 unit, 17 end-to-end, 6/6 real-time learned trips, 5 link, numpy-vs-PyTorch, headless UI: all pass. Offline: rules driver 56/56, learned 56/56, chained trips 18/18.
-- The `mini-fsd` app is **stopped**. The agent cannot start it (permission classifier); you start it. The work is **committed and pushed** (see `git log`).
+- What was tested, and when, is in the README ("Verified, and not").
 
-## 1. Start the app and look at it (the only unverified part)
+## 1. Look at it in a browser (the main unverified part)
 
 ```bash
 cd ~/VentunoProjects/ventuno-q-lab/projects/mini-fsd
-./run.sh status        # nothing else running? (start stops any running app)
+./run.sh status        # already running? if not: (start stops any other running app)
 ./run.sh start && ./run.sh logs
 ```
 Open `http://<board-ip>:7000` (`hostname -I` on the board). Check: the city draws, signal lamps change, pedestrians appear at kerbs, `WASD` drives, a click sets an orange destination, `F` engages FSD and the header
 explains what it is doing, violation counters tick when you run a red light, a drive key takes over, `Space` stops, and the **Rules / Learned model** buttons switch the driver
-(try both on the same trip, and a second trip started from wherever the first stopped). Also check the LED matrix glyph / RGB colour about 30 s after boot.
+(try both on the same trip, and a second trip started from wherever the first stopped). Press `C` and close a street on the route: a barrier appears and FSD reroutes. Also check the LED matrix glyph / RGB colour about 30 s after boot.
 Note anything that looks or feels wrong, then update "Not verified" in the README.
 
 ## 2. Housekeeping (optional)

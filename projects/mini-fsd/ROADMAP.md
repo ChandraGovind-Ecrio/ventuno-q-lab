@@ -10,7 +10,7 @@ The app has never been seen in a browser by me, so anything that looks or feels 
 ## Things you would see in the demo
 | # | What | Time | Notes |
 |---|---|---|---|
-| 1 | **Road closures and rerouting.** Click a street to close it (barrier appears), FSD reroutes mid-trip. Stage 1: click to close/open, FSD learns instantly, replans for both drivers. | 1.5 h | Edge cases (closure at the next junction, car stopped mid-junction, destination closed) decide the final time |
+| 1 | **DONE 2026-12-18.** Road closures and rerouting: click a street to close it before or during a trip; FSD reroutes (README "Road closures") | done | |
 | 1b | Stage 2 of closures: closures that appear and clear by themselves, and the car only reacts when it can *see* the barrier; stress test over many random closures | +1 to 1.5 h | After 1 |
 | 2 | **"What the AI sees" panel.** The bird's-eye picture the learned model looks at, plus its target speed and steering next to what the rules driver would do | 35 min | One new ROS topic and a UI panel |
 | 3 | **Race mode: you vs FSD.** Pick a route, drive it yourself, then watch FSD drive it; scoreboard of time and rule violations | 40 min | |
@@ -45,10 +45,9 @@ The app has never been seen in a browser by me, so anything that looks or feels 
 
 ## Suggested picks by time available
 - **30 to 40 min:** 2 (what the AI sees), 12 (safety net) or 3 (race mode).
-- **About 1.5 h:** 1 (road closures, stage 1): the strongest "it improvises" demo for the cost.
 - **About 2 h:** 7 (curves), in stages so you see a picture after the first hour.
 - **While you do something else:** 10 and 11 run unattended.
 - **Longer-term direction:** 13, then 14.
 
 ## State to know about
-`brick_compose.yaml` in your working copy says `district` (committed default is `grid`). The five earlier commits and the layout commit are on origin. Round-5 model is shipped.
+The app is set to the `district` layout; offline commands default to `grid`. Round-5 model is shipped. The user called road closures the last 2D requirement; next is 3D (13, then 14), later.

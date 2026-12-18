@@ -4,7 +4,18 @@ A proof-of-concept "mini FSD" on the Arduino VENTUNO Q. A simulated car drives a
 with stop signs, traffic lights, crosswalks with pedestrians and a slow zone. You drive it from a browser, or click a
 destination and engage **FSD**: it routes along the lanes and obeys the rules. Touch a drive key and you take over at once.
 A rule checker judges both of you. FSD can be driven by a hand-written **rules driver** or by a **learned neural-network driver** trained
-in simulation (switch in the UI); see "Learned driver" below.
+in simulation (switch in the UI); see "Learned driver" below. You can also **close streets**, before or during a trip, and
+FSD finds another way; see "Road closures". There are two map layouts.
+
+**Quick start** (details under "Setup" and "Run"):
+
+```bash
+cd projects/mini-fsd
+./setup.sh                 # first time only
+./run.sh start             # stops any other running App
+# open http://<board-ip>:7000, click a road, press F
+./run.sh stop
+```
 
 This folder is **both** a lab project (setup/teardown/run scripts, pinned requirements, tests) **and** an Arduino App
 (`app.yaml`, `python/`, `sketch/`, `assets/`, `bricks/`). `python/` plays the role of `src/` because App Lab fixes
@@ -17,11 +28,12 @@ those folder names. `setup.sh` links the folder into `~/ArduinoApps/mini-fsd` so
 
 ## What it does
 
-- **The world:** ~112 x 72 m, 4 x 3 intersections, two-lane roads (right-hand traffic), buildings in the blocks.
-  Four intersections have traffic lights (13 signal heads, pre-timed 10 s green / 3 s yellow / all-red gaps); the other eight are
-  all-way stop signs. Every road leg has a zebra crossing. One street is a slow zone (16 km/h); other roads are 29 km/h.
-  There are no other cars.
-- **Pedestrians:** at 14 crosswalks, a person arrives at a kerb, waits 3 to 8 s, crosses, and leaves; later another arrives.
+- **The world:** two-lane roads (right-hand traffic) with buildings in the blocks. The app is set to the irregular `district`
+  layout; the regular `grid` layout (see "Map layouts") is ~112 x 72 m with 4 x 3 intersections, four of them with traffic lights
+  (13 signal heads, pre-timed 10 s green / 3 s yellow / all-red gaps) and eight all-way stops. Every road leg has a zebra
+  crossing. Slow zones are 16 km/h, other roads 29 km/h. There are no other cars.
+- **Road closures:** close any block between two intersections and FSD reroutes.
+- **Pedestrians:** at crosswalks (14 on `grid`), a person arrives at a kerb, waits 3 to 8 s, crosses, and leaves; later another arrives.
   Nobody appears next to a moving car.
 - **The car:** 4.2 x 1.8 m, steering-limited (3.3 m minimum turning radius, cannot turn on the spot), accelerates at up to
   2.5 m/s^2 and brakes at up to 5 m/s^2, 180-degree forward lidar (30 m, 1 degree spacing).
@@ -67,13 +79,15 @@ faster than real time; the ROS nodes are thin wrappers.
 | `vehicle.py` | car model and lidar |
 | `peds.py` | pedestrian simulation and `perceive()` (what the car sees: signal heads in a +-80 degree cone, people in a +-115 degree cone) |
 | `rules.py` | the traffic-rule checker |
-| `behavior.py` | `Driver`: route features, speed profile, stop sign / signal / crosswalk / lidar behaviours, pure-pursuit steering |
+| `behavior.py` | `Driver`: route features, speed profile, stop sign / signal / crosswalk / lidar behaviours, pure-pursuit steering, rerouting around closures |
+| `bev.py` | builds the bird's-eye observation the learned model looks at |
+| `learned.py` | `LearnedDriver`: the trained network (plain numpy) with the same interface as `Driver` |
 | `sim_core.py` | physics + collisions + rules, shared by `sim_node` and the offline tests |
 | `gridmap.py` | occupancy grid, collision, raycast |
 | `closedloop.py` | drives the `Driver` through `SimCore` offline |
 
 ROS topics: `/cmd_vel /odom /scan /tf` (standard), `/world` (latched city JSON), `/sim/dynamic` (true signal states + people),
-`/perception`, `/rules`, `/teleop/cmd_vel /fsd/cmd_vel /fsd/goal /fsd/path /fsd/enable /fsd/status /fsd/behavior /mode_request /mode`.
+`/perception`, `/rules`, `/closures /closures/set`, `/teleop/cmd_vel /fsd/cmd_vel /fsd/goal /fsd/path /fsd/enable /fsd/status /fsd/behavior /fsd/driver /fsd/route /mode_request /mode`.
 Static map knowledge (where stop lines and crosswalks are) comes from the world model, like an HD map; **dynamic** knowledge
 (signal colours, pedestrians) only arrives through `/perception`. A camera + detector node would replace `perception_node`.
 
@@ -121,7 +135,8 @@ A healthy start shows `connected to rosbridge` from `mini-fsd`, and `./run.sh st
 3. The header shows `connected`, the mode badge `MANUAL`, and the city appears with the car at the left of the bottom road.
 4. Drive with `W A S D` / arrows. Click a road to set a destination (orange cross), press `F`. Any drive key takes over, `M` for
    manual, `Space` to stop. The panel on the right shows speed, the speed limit, FSD's reasoning, your violation counters.
-5. The LED matrix and RGB LED 1 show the mode, but the matrix stays dark until ~30 s after boot on purpose.
+5. Press `C` and click a street on the route to close it; FSD reroutes (see "Road closures").
+6. The LED matrix and RGB LED 1 show the mode, but the matrix stays dark until ~30 s after boot on purpose.
 
 ### Restart after changing something
 
@@ -129,6 +144,7 @@ A healthy start shows `connected to rosbridge` from `mini-fsd`, and `./run.sh st
 |---|---|
 | `python/`, `assets/`, `sketch/`, `app.yaml` | `./run.sh restart` |
 | anything under `bricks/ros-sim/` (ROS nodes, world, Dockerfile) | `bricks/ros-sim/build_image.sh`, then `./run.sh restart` |
+| the map layout (`./run.sh layout NAME`) | `./run.sh restart` |
 | sketch looks stale | `arduino-app-cli app clean-cache user:mini-fsd --force`, then `./run.sh restart` |
 
 ### Stop
@@ -156,9 +172,30 @@ It refuses to run while a `fsd-ros-sim:local` container is running. Docker keeps
 disk. For a true from-scratch rebuild: `MF_DOCKER_BUILD_ARGS=--no-cache ./setup.sh`.
 Disk figures are in `docs/disk-mini-fsd-*.txt` at the repo root.
 
+## Road closures
+
+Close any block of street between two intersections, before a trip or in the middle of one, and FSD finds another way.
+
+**In the browser:** press `C` (or **Close / open roads**), then click a street; click it again to reopen. Shift-click does the same without the mode. **Reopen all** clears them. A striped barrier and a red tint mark a closed street.
+
+- FSD learns of a closure immediately, like a navigation alert (it does not need to see the barrier). If its route runs into the closed street it replans from where it is and says "rerouted: N m to go". Reopening a street makes it switch back only if that is clearly shorter.
+- Stops already made at signs are remembered across a reroute. Works with both the rules driver and the learned driver.
+- A closure is **refused** if the car is on that street, or too close to the junction at either end to react ("try again in a moment").
+- `BLOCKED` with "the destination is on a closed road", or "no way there with these roads closed": the car cannot U-turn, so closures can box it in even when a human could get there.
+- The barriers are solid: the lidar sees them, and driving into one by hand counts as a collision.
+
+ROS: `/closures/set` (`std_msgs/String` JSON `{"id": "L10E", "closed": true}` or `{"reopen_all": true}`), `/closures` (latched JSON: closed ids, last message). Street ids are `L<i><j><E|N>`.
+
+| Measured (2026-12-18) | Rules driver | Learned driver |
+|---|---|---|
+| Offline: 40 random trips per map with 53 streets closed mid-trip, `grid` (`./run.sh closures`) | 38 arrived clean, 2 correctly blocked, 0 bad | 38 / 2 / 0 (100 ms latency) |
+| Same on `district` | 34 arrived clean, 6 correctly blocked, 0 bad | 33 / 6 / **1 bad** (rolled a T-junction stop sign, the known weakness below) |
+| Real-time ROS (`./run.sh e2e-closures`), both maps | 10 / 10 on each | 10 / 10 on each |
+
 ## Map layouts
 
-Two layouts ship, selected by `MINI_FSD_LAYOUT` (default `grid`). Roads are straight with 90-degree junctions in both; layouts differ in block sizes, which streets exist, and where signals, stop signs and slow zones are.
+Two layouts ship, selected by `MINI_FSD_LAYOUT`. The app is set to `district` (in `bricks/ros-sim/brick_compose.yaml`);
+the offline commands and tests use `grid` unless you set the variable. Roads are straight with 90-degree junctions in both; layouts differ in block sizes, which streets exist, and where signals, stop signs and slow zones are.
 
 | Layout | What it is |
 |---|---|
@@ -223,7 +260,9 @@ so it can still miss a stop line occasionally (1 of 28 at 150 ms), which the rul
 
 | Command | What it checks | Needs |
 |---|---|---|
-| `./run.sh unit` | 41 tests (~30 s), including the observation builder, numpy network, learned driver and the layout checks: the world and lane graph (every lane reachable, turns drivable, signals never green both ways), vehicle limits, lidar, pedestrians, perception, every rule firing exactly once, and closed-loop drives (arrives with zero violations; holds at red then goes on green; waits at stop signs; rejects unreachable goals) | image |
+| `./run.sh closures [rules\|learned]` | close streets on the car's own route mid-trip, many times; every trip must arrive clean or be correctly blocked | image |
+| `./run.sh e2e-closures [rules\|learned]` | 10 real-time ROS checks: refusal, closure mid-trip, reroute, arrival, reopen, closed destination | image |
+| `./run.sh unit` | 53 tests (~1 min), including road closures, the observation builder, numpy network, learned driver and the layout checks: the world and lane graph (every lane reachable, turns drivable, signals never green both ways), vehicle limits, lidar, pedestrians, perception, every rule firing exactly once, and closed-loop drives (arrives with zero violations; holds at red then goes on green; waits at stop signs; rejects unreachable goals) | image |
 | `./run.sh drive` | the offline closed loop on 3 routes, faster than real time | image |
 | `./run.sh stress [GOALS] [SEEDS]` | random destinations x pedestrian seeds; every run must arrive with zero violations. `./run.sh stress 14 4` = 56 runs (~10 min on 6 cores). Re-run a few with `scripts/stress.py 14 4 3:2 7:3`; replay one with `scripts/trace.py GOAL SEED T0 T1` | image |
 | `./run.sh e2e` | 17 checks on the real ROS nodes in real time (~5 min), including the dataset recorder and a learned-driver trip: topics, manual drive and braking, a rolled stop sign is counted, FSD refused without a goal, FSD arrives with no violations and explains itself, takeover, STOP, off-road destination ends in BLOCKED | image |
@@ -235,15 +274,21 @@ so it can still miss a stop line occasionally (1 of 28 at 150 ms), which the rul
 
 ## Verified, and not
 
-Verified (re-run on 2026-12-17 against the current image, which was last rebuilt with the Docker cache; the rules-driver 56/56 stress run and a from-scratch `--no-cache` rebuild date from 2026-11-27, before the learned driver was added):
-- 38 unit tests, 17 end-to-end checks, 5 link tests, the numpy-vs-PyTorch equivalence test, and the headless UI test (all pass).
+Verified on 2026-12-18, with road closures, on an image rebuilt with the Docker cache:
+- 53 unit tests, 17 end-to-end checks, the headless UI test (including the closure clicks): all pass.
+- `e2e-closures`: 10 of 10, both drivers, both maps. Offline closure stress: the table under "Road closures".
+- 5 link tests pass when run alone. One failed once while six sim containers ran in parallel (the car moved 1.97 m where the test wants more than 2.0).
+- `app start` on the board: the app runs, the page, its files and the live data channel answer on the LAN address, and the app connects to rosbridge.
+
+Verified on 2026-12-17 or earlier, before road closures:
 - Rules driver offline stress: **56 of 56** random drives arrive with zero violations (14 destinations x 4 pedestrian seeds).
-- Learned driver (round 5): the numbers in the table above (56/56 offline; 28/28 at 100 ms latency with compensation; 18/18 chained trips offline; 6/6 chained real-time ROS trips).
+- Learned driver (round 5): the numbers in the table above, and the numpy-vs-PyTorch equivalence test.
 - The sketch compiles for the VENTUNO Q (`arduino-cli compile -b arduino:zephyr:ventunoq sketch`), unchanged since the first version.
 - The sim container uses about 1 core of 8 (85 to 103%) and ~311 MB RAM while the rules driver drives (not re-measured with the learned driver).
+- A from-scratch `--no-cache` image rebuild (2026-11-27, before the learned driver).
 
-**Not verified:** the full `app start` run on this version (the permission classifier blocks the agent from starting it; an earlier version did start on the board),
-the UI in a real browser (how it *looks*, key feel, the click-to-goal mapping, the new Rules/Learned buttons), and the LED matrix / RGB output.
+**Not verified:** how the current page looks and behaves in a browser (the road-closure controls and the Rules/Learned buttons in particular),
+and the LED matrix / RGB output.
 
 ## Limits and simplifications
 
@@ -254,6 +299,9 @@ the UI in a real browser (how it *looks*, key feel, the click-to-goal mapping, t
 
 ## Troubleshooting
 
+- **The page loads forever**, but `docker ps` shows the app up: the app's Docker network may have lost its address (seen once on this board; cause unknown).
+  This prints an `inet` line when the network is fine: `ip -4 addr show "br-$(docker network inspect -f '{{.Id}}' mini-fsd_default | cut -c1-12)"`.
+  If it does not, rebuild the network: `./run.sh stop && docker rm mini-fsd-main-1 mini-fsd-ros-sim-1 && docker network rm mini-fsd_default && ./run.sh start`.
 - UI says "ROS not connected": check `docker image ls fsd-ros-sim` exists (run `./setup.sh`), and `./run.sh status`.
 - `ros-sim` fails to start from the brick: the compose uses `pull_policy: never`, so the image must be built first.
 - Stale sketch: `arduino-app-cli app clean-cache user:mini-fsd --force`, then `./run.sh start`.
@@ -262,6 +310,7 @@ the UI in a real browser (how it *looks*, key feel, the click-to-goal mapping, t
 
 ## Later: 3D
 
+3D is the next step and has not been started. Other ideas, with time estimates, are in [`ROADMAP.md`](ROADMAP.md); where to resume is in [`NEXT_STEPS.md`](NEXT_STEPS.md).
 Two routes, pick when you get there:
 1. **Cheap:** render the existing city in 3D in the browser (three.js chase camera). Buildings already carry heights (`world.buildings`).
 2. **Real:** Gazebo Harmonic headless replacing `sim_node` on the same topics, with a rendered camera feeding an object detector on the
